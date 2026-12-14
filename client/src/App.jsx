@@ -1,0 +1,50 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import ProtectedRoute from './components/ProtectedRoute';
+import SidebarLayout from './components/SidebarLayout';
+import AdminDashboardPage from './pages/AdminDashboardPage';
+import LoginPage from './pages/LoginPage';
+import ReportsPage from './pages/ReportsPage';
+import SubmitUpdatePage from './pages/SubmitUpdatePage';
+import UpdatesListPage from './pages/UpdatesListPage';
+
+function HomeRedirect() {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="fullscreen-loader" role="status" aria-live="polite">
+        <div className="spinner" />
+        <p>Loading workspace...</p>
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login" replace />;
+  return user.role === 'admin' ? <Navigate to="/admin" replace /> : <SubmitUpdatePage />;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+
+          <Route element={<ProtectedRoute />}>
+            <Route element={<SidebarLayout />}>
+              <Route path="/" element={<HomeRedirect />} />
+              <Route path="/submit" element={<SubmitUpdatePage />} />
+              <Route path="/updates" element={<UpdatesListPage />} />
+              <Route path="/reports" element={<ReportsPage />} />
+
+              <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
+                <Route path="/admin" element={<AdminDashboardPage />} />
+              </Route>
+            </Route>
+          </Route>
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}
