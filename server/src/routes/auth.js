@@ -6,7 +6,7 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-function createAuthRouter(userStore, { authenticate }) {
+function createAuthRouter(userStore, { authenticate, authorize }) {
   const router = express.Router();
 
   router.post('/login', async (req, res, next) => {
@@ -115,6 +115,66 @@ function createAuthRouter(userStore, { authenticate }) {
 
   router.get('/me', authenticate, (req, res) => {
     res.json({ user: req.user });
+  });
+
+  router.post('/change-password', authenticate, authorize('admin'), async (req, res, next) => {
+    try {
+      const currentPassword =
+        typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      const newPassword =
+        typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+      const confirmPassword =
+        typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+
+      const fields = {};
+      if (!currentPassword) {
+        fields.currentPassword = 'Current password is required.';
+      }
+      if (!newPassword) {
+        fields.newPassword = 'New password is required.';
+      } else if (newPassword.length < 8) {
+        fields.newPassword = 'New password must be at least 8 characters long.';
+      }
+      if (!confirmPassword) {
+        fields.confirmPassword = 'Please confirm your new password.';
+      } else if (newPassword !== confirmPassword) {
+        fields.confirmPassword = 'New password and confirmation do not match.';
+      }
+
+      if (Object.keys(fields).length > 0) {
+        return res.status(400).json({
+          error: 'Please check the highlighted password fields.',
+          fields,
+        });
+      }
+
+      const adminUser = await userStore.findByIdWithPassword(req.user.id);
+      if (!adminUser || adminUser.role !== 'admin') {
+        return res.status(403).json({ error: 'Only authenticated admins can change their password.' });
+      }
+
+      const currentMatches = await bcrypt.compare(currentPassword, adminUser.passwordHash);
+      if (!currentMatches) {
+        return res.status(400).json({
+          error: 'Current password is incorrect.',
+          fields: { currentPassword: 'Current password is incorrect.' },
+        });
+      }
+
+      if (newPassword === currentPassword) {
+        return res.status(400).json({
+          error: 'New password must be different from your current password.',
+          fields: { newPassword: 'Choose a different password from your current one.' },
+        });
+      }
+
+      const passwordHash = await bcrypt.hash(newPassword, 10);
+      await userStore.updatePassword(req.user.id, passwordHash);
+
+      return res.json({ message: 'Password changed successfully.' });
+    } catch (err) {
+      return next(err);
+    }
   });
 
   return router;

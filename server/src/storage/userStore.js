@@ -44,6 +44,29 @@ class MongoUserStore {
     return doc ? doc.toJSON() : null;
   }
 
+  async findByIdWithPassword(id) {
+    if (!id) return null;
+    const doc = await User.findById(id).exec().catch(() => null);
+    if (!doc) return null;
+    const obj = doc.toObject();
+    return {
+      ...sanitizeUser(obj),
+      passwordHash: obj.passwordHash,
+    };
+  }
+
+  async updatePassword(id, passwordHash) {
+    if (!id) return null;
+    const doc = await User.findByIdAndUpdate(
+      id,
+      { passwordHash },
+      { new: true, runValidators: true }
+    )
+      .exec()
+      .catch(() => null);
+    return doc ? doc.toJSON() : null;
+  }
+
   async listByRole(role) {
     const filter = role ? { role } : {};
     const docs = await User.find(filter).sort({ name: 1 }).exec();
@@ -111,6 +134,45 @@ class FileUserStore {
     const all = await this.readAll();
     const found = all.find((u) => u.id === id);
     return found ? sanitizeUser(found) : null;
+  }
+
+  async findByIdWithPassword(id) {
+    if (!id) return null;
+    const all = await this.readAll();
+    const found = all.find((u) => u.id === id);
+    if (!found) return null;
+    return {
+      ...sanitizeUser(found),
+      passwordHash: found.passwordHash,
+    };
+  }
+
+  async updatePassword(id, passwordHash) {
+    if (!id) return null;
+    const nextWrite = this.writeQueue.then(async () => {
+      await this.ensureFile();
+      const raw = await fs.readFile(this.filePath, 'utf8');
+      let all = [];
+      try {
+        const parsed = JSON.parse(raw);
+        all = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        all = [];
+      }
+      const idx = all.findIndex((u) => u.id === id);
+      if (idx === -1) return null;
+
+      all[idx] = {
+        ...all[idx],
+        passwordHash,
+        updatedAt: new Date().toISOString(),
+      };
+      await fs.writeFile(this.filePath, JSON.stringify(all, null, 2) + '\n', 'utf8');
+      return sanitizeUser(all[idx]);
+    });
+
+    this.writeQueue = nextWrite.catch(() => {});
+    return nextWrite;
   }
 
   async listByRole(role) {

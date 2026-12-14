@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  KeyRound,
   RefreshCw,
   Users,
   ArrowRight,
@@ -106,6 +107,10 @@ export default function AdminDashboardPage() {
             <Download size={15} />
             <span>{exporting === 'weekly' ? 'Exporting...' : 'Weekly CSV'}</span>
           </button>
+          <Link to="/admin/change-password" className="btn btn-secondary">
+            <KeyRound size={15} />
+            <span>Change Password</span>
+          </Link>
           <button
             type="button"
             className="btn btn-ghost"

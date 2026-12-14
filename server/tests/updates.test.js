@@ -279,3 +279,100 @@ test('Updates preserve legacy records, sort newest first, filter by name/date/st
     await cleanup();
   }
 });
+
+test('POST /api/auth/change-password validates fields, enforces admin RBAC, verifies current password, and updates hash', async () => {
+  const { baseUrl, cleanup } = await startTestServer();
+  try {
+    const { body: internAuth } = await login(baseUrl, 'aarav@company.com', 'Intern@123', 'intern');
+    const { body: adminAuth } = await login(baseUrl, 'admin@company.com', 'Admin@123', 'admin');
+
+    // Unauthenticated rejected
+    const unauthRes = await fetch(`${baseUrl}/api/auth/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        currentPassword: 'Admin@123',
+        newPassword: 'NewPassword@123',
+        confirmPassword: 'NewPassword@123',
+      }),
+    });
+    assert.equal(unauthRes.status, 401);
+
+    // Intern cannot change password via admin endpoint
+    const internRes = await fetch(`${baseUrl}/api/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${internAuth.token}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'Intern@123',
+        newPassword: 'NewPassword@123',
+        confirmPassword: 'NewPassword@123',
+      }),
+    });
+    assert.equal(internRes.status, 403);
+
+    // Rejects short new password (< 8 chars) and mismatch
+    const invalidRes = await fetch(`${baseUrl}/api/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'Admin@123',
+        newPassword: 'short',
+        confirmPassword: 'different',
+      }),
+    });
+    assert.equal(invalidRes.status, 400);
+    const invalidBody = await invalidRes.json();
+    assert.ok(invalidBody.fields.newPassword);
+    assert.ok(invalidBody.fields.confirmPassword);
+
+    // Rejects wrong current password
+    const wrongCurrRes = await fetch(`${baseUrl}/api/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'WrongPassword',
+        newPassword: 'NewAdmin@123',
+        confirmPassword: 'NewAdmin@123',
+      }),
+    });
+    assert.equal(wrongCurrRes.status, 400);
+    const wrongCurrBody = await wrongCurrRes.json();
+    assert.ok(wrongCurrBody.fields.currentPassword);
+
+    // Successful password change
+    const okRes = await fetch(`${baseUrl}/api/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'Admin@123',
+        newPassword: 'NewAdmin@123',
+        confirmPassword: 'NewAdmin@123',
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = await okRes.json();
+    assert.match(okBody.message, /success/i);
+
+    // Old password no longer works; new password works
+    const oldLogin = await login(baseUrl, 'admin@company.com', 'Admin@123', 'admin');
+    assert.equal(oldLogin.status, 401);
+
+    const newLogin = await login(baseUrl, 'admin@company.com', 'NewAdmin@123', 'admin');
+    assert.equal(newLogin.status, 200);
+    assert.ok(newLogin.body.token);
+  } finally {
+    await cleanup();
+  }
+});

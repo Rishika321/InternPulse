@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import SidebarLayout from './components/SidebarLayout';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+import ChangePasswordPage from './pages/ChangePasswordPage';
 import LoginPage from './pages/LoginPage';
 import ReportsPage from './pages/ReportsPage';
 import SubmitUpdatePage from './pages/SubmitUpdatePage';
@@ -38,6 +39,7 @@ export default function App() {
 
               <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
                 <Route path="/admin" element={<AdminDashboardPage />} />
+                <Route path="/admin/change-password" element={<ChangePasswordPage />} />
               </Route>
             </Route>
           </Route>

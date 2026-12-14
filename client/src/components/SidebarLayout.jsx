@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   ClipboardEdit,
   FileSpreadsheet,
+  KeyRound,
   LayoutDashboard,
   ListFilter,
   LogOut,
@@ -35,6 +36,7 @@ export default function SidebarLayout() {
         { to: '/updates', label: 'All Updates', icon: ListFilter },
         { to: '/reports', label: 'CSV Reports', icon: FileSpreadsheet },
         { to: '/submit', label: 'Submit Update', icon: ClipboardEdit },
+        { to: '/admin/change-password', label: 'Change Password', icon: KeyRound },
       ]
     : [
         { to: '/', label: 'Submit Update', icon: ClipboardEdit, end: true },
