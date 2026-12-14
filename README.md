@@ -23,7 +23,7 @@ A full-stack MERN company dashboard for tracking intern daily standup updates wi
 
 ## Default Demo Accounts (Seeded Only When `users` Is Empty)
 
-- **Admin**: `admin@company.com` / `Admin@123`
+
 - **Interns**:
   - `aarav@company.com` / `Intern@123`
   - `maya@company.com` / `Intern@123`
