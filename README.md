@@ -4,7 +4,7 @@ A full-stack MERN application that helps companies track interns' daily progress
 
 ## Live Demo
 
-- **Frontend:** [InternPulse Live Demo](https://intern-pulse.vercel.app/login)
+- **Frontend:** - [Frontend – Live Demo](https://intern-pulse.vercel.app/)
 - **Backend API:** [Health Check](https://internpulse-backend-x3bu.onrender.com/api/health)
 
   
