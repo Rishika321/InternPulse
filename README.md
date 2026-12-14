@@ -2,11 +2,12 @@
 
 A full-stack MERN application that helps companies track interns' daily progress, manage tasks, monitor blockers, and provide feedback through separate Intern and Admin dashboards.
 
-## 🚀 Live Demo
+## Live Demo
 
-- **Frontend:** [InternPulse](https://intern-pulse.vercel.app/login)
+- **Frontend:** [InternPulse Live Demo](https://intern-pulse.vercel.app/login)
 - **Backend API:** [Health Check](https://internpulse-backend-x3bu.onrender.com/api/health)
 
+  
 ## ✨ Features
 
 - **Authentication & Authorization:** Secure JWT-based login, bcrypt password hashing, intern registration, and role-based access for Interns and Admins.
