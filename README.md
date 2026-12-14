@@ -1,50 +1,101 @@
-# InternPulse — Company Intern Daily Update Dashboard (MERN)
+# InternPulse — Intern Daily Update Tracker
 
-A full-stack MERN company dashboard for tracking intern daily standup updates with JWT authentication, role-based access control (Intern & Admin portals), status tracking, manager feedback, analytics, and CSV reporting.
+A full-stack MERN application that helps companies track interns' daily progress, manage tasks, monitor blockers, and provide feedback through separate Intern and Admin dashboards.
 
-## Features
+## 🚀 Live Demo
 
-- **Separate Intern & Admin Authentication (`/login`)**: JWT-based authentication (`bcryptjs` + `jsonwebtoken`) with distinct Intern and Admin login portals, intern self-registration, and role-based route & API protection.
-- **Admin Dashboard (`/admin`)**: KPI cards for Total Interns, Daily Submissions, Pending Updates, and Weekly Activity; 7-day stacked activity chart; status breakdown; intern compliance table; and recent updates table.
-- **Submit Update Form (`/` or `/submit`)**: Interns log what they did today, plan for tomorrow, update status (`Completed`, `In Progress`, `Blocked`), and optional blockers.
-- **All Updates Feed & Table (`/updates`)**: Newest-first feed with card/table toggle, multi-filter support (intern name, date, status), and inline **Admin feedback/comments**.
-- **CSV Reports (`/reports`)**: Export daily or 7-day weekly updates (including statuses, blockers, and admin feedback) as `.csv`.
+- **Frontend:** [InternPulse](https://intern-pulse.vercel.app/login)
+- **Backend API:** [Health Check](https://internpulse-backend-x3bu.onrender.com/api/health)
 
-## Database & Storage Configuration
+## ✨ Features
 
-- **Database Name**: `intern_updates` (configured via `MONGODB_URI`, defaulting to `mongodb://127.0.0.1:27017/intern_updates`).
-- **MongoDB Collections**:
-  - `updates` (Mongoose model `Update` in `server/src/models/Update.js`) — stores daily updates (`userId`, `internName`, `didToday`, `planTomorrow`, `blockers`, `status`, `comments[]`, `createdAt`, `updatedAt`). Legacy records without `status` or `comments` are normalized safely on read without altering stored data.
-  - `users` (Mongoose model `User` in `server/src/models/User.js`) — stores Intern and Admin accounts (`name`, `email`, `passwordHash`, `role`, `department`, timestamps).
-- **Storage Mode (`STORAGE_MODE`)**:
-  - `auto` (default): Connects to MongoDB; if MongoDB is not running, automatically falls back to local JSON files (`server/data/updates.json` and `server/data/users.json`) without deleting or replacing existing records.
-  - `mongodb`: Requires MongoDB connection.
-  - `file`: Uses local JSON files directly.
+- **Authentication & Authorization:** Secure JWT-based login, bcrypt password hashing, intern registration, and role-based access for Interns and Admins.
+- **Intern Dashboard:** Submit daily updates, track work status, share blockers, and plan tasks for the next day.
+- **Admin Dashboard:** Monitor intern activity, daily submissions, pending updates, and weekly progress.
+- **Updates Management:** View updates in newest-first order, filter by intern name, date, and status.
+- **Manager Feedback:** Admins can add comments and feedback to intern updates.
+- **Analytics:** Visualize activity trends and submission status.
+- **CSV Reports:** Export daily and weekly progress reports.
 
-## Default Demo Accounts (Seeded Only When `users` Is Empty)
+## 🛠️ Tech Stack
 
+| Frontend | Backend | Database |
+|---|---|---|
+| React, Vite, CSS | Node.js, Express.js | MongoDB Atlas |
 
-- **Interns**:
-  - `aarav@company.com` / `Intern@123`
-  - `maya@company.com` / `Intern@123`
-  - `liam@company.com` / `Intern@123`
+**Other Tools:** JWT, bcryptjs, Recharts, Git, GitHub, Vercel, Render.
 
-## Running Locally
+## 📁 Project Structure
 
-1. **Install dependencies**:
-   ```bash
-   npm run install:all
-   ```
+```text
+InternPulse/
+├── client/          # React frontend
+├── server/          # Express backend
+│   ├── src/
+│   ├── data/
+│   └── tests/
+├── package.json
+└── README.md
+```
 
-2. **Run in development**:
-   ```bash
-   npm run dev
-   ```
-   - Frontend: `http://localhost:5173`
-   - Backend API: `http://localhost:5000`
+## ⚙️ Run Locally
 
-3. **Run tests & production build**:
-   ```bash
-   npm test
-   npm run build
-   ```
+**1. Clone the repository**
+
+```bash
+git clone https://github.com/Rishika321/InternPulse.git
+cd InternPulse
+```
+
+**2. Install dependencies**
+
+```bash
+npm run install:all
+```
+
+**3. Configure environment variables**
+
+Create `server/.env` using `server/.env.example` and configure:
+
+```env
+PORT=5000
+MONGODB_URI=your_mongodb_connection_string
+JWT_SECRET=your_secret_key
+JWT_EXPIRES_IN=7d
+STORAGE_MODE=mongodb
+```
+
+**4. Start the application**
+
+```bash
+npm run dev
+```
+
+- Frontend: http://localhost:5173
+- Backend: http://localhost:5000
+
+**5. Run tests and build**
+
+```bash
+npm test
+npm run build
+```
+
+## ☁️ Deployment
+
+| Component | Platform |
+|---|---|
+| Frontend | Vercel |
+| Backend | Render |
+| Database | MongoDB Atlas |
+
+## 🔒 Security
+
+- Passwords are hashed using bcryptjs.
+- JWT authentication protects private routes and APIs.
+- Role-based authorization separates Intern and Admin access.
+- Environment variables are used for sensitive configuration.
+
+---
+
+**Developed as a MERN stack project to simplify intern progress tracking and team reporting.**
