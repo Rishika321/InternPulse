@@ -1,24 +1,32 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  Building2,
   Lock,
   Mail,
   ShieldCheck,
   Sparkles,
   User,
   UserCheck,
-  Building2,
 } from 'lucide-react';
+import { validateInviteToken } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
 
 export default function LoginPage() {
   const { login, register, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const inviteToken = (searchParams.get('invite') || '').trim();
 
   const [portal, setPortal] = useState('intern'); // 'intern' | 'admin'
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' (intern only)
+  const [inviteState, setInviteState] = useState({
+    loading: Boolean(inviteToken),
+    valid: false,
+    error: '',
+    expiresAt: '',
+  });
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -35,9 +43,65 @@ export default function LoginPage() {
     }
   }, [isAuthenticated, user, navigate]);
 
+  useEffect(() => {
+    let active = true;
+    if (!inviteToken) {
+      setInviteState({ loading: false, valid: false, error: '', expiresAt: '' });
+      return () => {
+        active = false;
+      };
+    }
+
+    setPortal('intern');
+    setError('');
+    setFieldErrors({});
+    setInviteState({ loading: true, valid: false, error: '', expiresAt: '' });
+
+    validateInviteToken(inviteToken)
+      .then((data) => {
+        if (!active) return;
+        const inv = data.invite;
+        setForm((prev) => ({
+          ...prev,
+          email: inv.email || '',
+          name: inv.name || '',
+          department: inv.department || 'Engineering',
+          password: '',
+        }));
+        setInviteState({
+          loading: false,
+          valid: true,
+          error: '',
+          expiresAt: inv.expiresAt || '',
+        });
+      })
+      .catch((err) => {
+        if (!active) return;
+        setInviteState({
+          loading: false,
+          valid: false,
+          error: err.message || 'This invitation link is invalid or has expired.',
+          expiresAt: '',
+        });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [inviteToken]);
+
+  function clearInviteMode() {
+    setSearchParams({}, { replace: true });
+    setFieldErrors({});
+    setError('');
+    setForm((prev) => ({ ...prev, name: '', password: '' }));
+  }
+
   function switchPortal(nextPortal) {
+    if (inviteToken) {
+      clearInviteMode();
+    }
     setPortal(nextPortal);
-    setAuthMode('login');
     setFieldErrors({});
     setError('');
   }
@@ -59,8 +123,9 @@ export default function LoginPage() {
     e.preventDefault();
     setError('');
 
+    const isAcceptingInvite = Boolean(inviteToken && inviteState.valid);
     const errors = {};
-    if (portal === 'intern' && authMode === 'register' && !form.name.trim()) {
+    if (isAcceptingInvite && !form.name.trim()) {
       errors.name = 'Full name is required.';
     }
     if (!form.email.trim()) {
@@ -68,7 +133,7 @@ export default function LoginPage() {
     }
     if (!form.password) {
       errors.password = 'Password is required.';
-    } else if (authMode === 'register' && form.password.length < 6) {
+    } else if (isAcceptingInvite && form.password.length < 6) {
       errors.password = 'Password must be at least 6 characters.';
     }
 
@@ -79,8 +144,9 @@ export default function LoginPage() {
 
     setSubmitting(true);
     try {
-      if (portal === 'intern' && authMode === 'register') {
+      if (isAcceptingInvite) {
         const createdUser = await register({
+          inviteToken,
           name: form.name.trim(),
           email: form.email.trim(),
           password: form.password,
@@ -104,6 +170,9 @@ export default function LoginPage() {
       setSubmitting(false);
     }
   }
+
+  const isInviteFlow = Boolean(inviteToken);
+  const showInviteRegistrationForm = isInviteFlow && inviteState.valid;
 
   return (
     <div className="auth-page">
@@ -154,152 +223,161 @@ export default function LoginPage() {
             <h2>
               {portal === 'admin'
                 ? 'Admin & Manager Sign In'
-                : authMode === 'register'
-                ? 'Create Intern Account'
+                : showInviteRegistrationForm
+                ? 'Accept Intern Invitation'
                 : 'Intern Sign In'}
             </h2>
             <p>
               {portal === 'admin'
                 ? 'Access analytics, pending submissions, feedback tools, and CSV reports.'
-                : authMode === 'register'
-                ? 'Register your intern profile to submit daily updates.'
+                : showInviteRegistrationForm
+                ? 'Set your password to activate your invited intern account.'
                 : 'Log your daily standup update and view team progress.'}
             </p>
           </div>
 
-          {error && (
-            <div className="alert alert-error" role="alert">
-              <div className="alert-body">
-                <AlertTriangle size={17} className="alert-icon" />
-                <span>{error}</span>
-              </div>
+          {isInviteFlow && inviteState.loading ? (
+            <div className="invite-status-box" role="status">
+              <div className="spinner" />
+              <p>Verifying invitation link...</p>
             </div>
-          )}
+          ) : isInviteFlow && inviteState.error ? (
+            <div className="invite-error-panel">
+              <div className="alert alert-error" role="alert">
+                <div className="alert-body">
+                  <AlertTriangle size={17} className="alert-icon" />
+                  <span>{inviteState.error}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-block"
+                onClick={clearInviteMode}
+              >
+                Back to Sign In
+              </button>
+            </div>
+          ) : (
+            <>
+              {error && (
+                <div className="alert alert-error" role="alert">
+                  <div className="alert-body">
+                    <AlertTriangle size={17} className="alert-icon" />
+                    <span>{error}</span>
+                  </div>
+                </div>
+              )}
 
-          <form className="auth-form" onSubmit={handleSubmit} noValidate>
-            {portal === 'intern' && authMode === 'register' && (
-              <>
+              <form className="auth-form" onSubmit={handleSubmit} noValidate>
+                {showInviteRegistrationForm && (
+                  <>
+                    <div className="field">
+                      <label htmlFor="auth-name">
+                        <User size={15} />
+                        <span>Full Name</span>
+                        <span className="required-mark">*</span>
+                      </label>
+                      <input
+                        id="auth-name"
+                        name="name"
+                        type="text"
+                        placeholder="e.g. Priya Sharma"
+                        value={form.name}
+                        onChange={handleChange}
+                        aria-invalid={Boolean(fieldErrors.name)}
+                      />
+                      {fieldErrors.name && <p className="field-error">{fieldErrors.name}</p>}
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="auth-dept">
+                        <Building2 size={15} />
+                        <span>Team / Department</span>
+                      </label>
+                      <input
+                        id="auth-dept"
+                        name="department"
+                        type="text"
+                        placeholder="e.g. Frontend, Backend, Platform"
+                        value={form.department}
+                        onChange={handleChange}
+                      />
+                    </div>
+                  </>
+                )}
+
                 <div className="field">
-                  <label htmlFor="auth-name">
-                    <User size={15} />
-                    <span>Full Name</span>
+                  <label htmlFor="auth-email">
+                    <Mail size={15} />
+                    <span>Work Email</span>
                     <span className="required-mark">*</span>
                   </label>
                   <input
-                    id="auth-name"
-                    name="name"
-                    type="text"
-                    placeholder="e.g. Priya Sharma"
-                    value={form.name}
+                    id="auth-email"
+                    name="email"
+                    type="email"
+                    placeholder={portal === 'admin' ? 'admin@company.com' : 'you@company.com'}
+                    value={form.email}
                     onChange={handleChange}
-                    aria-invalid={Boolean(fieldErrors.name)}
+                    readOnly={showInviteRegistrationForm}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    autoComplete="email"
                   />
-                  {fieldErrors.name && <p className="field-error">{fieldErrors.name}</p>}
+                  {fieldErrors.email && <p className="field-error">{fieldErrors.email}</p>}
                 </div>
 
                 <div className="field">
-                  <label htmlFor="auth-dept">
-                    <Building2 size={15} />
-                    <span>Team / Department</span>
+                  <label htmlFor="auth-password">
+                    <Lock size={15} />
+                    <span>{showInviteRegistrationForm ? 'Create Password' : 'Password'}</span>
+                    <span className="required-mark">*</span>
                   </label>
                   <input
-                    id="auth-dept"
-                    name="department"
-                    type="text"
-                    placeholder="e.g. Frontend, Backend, Platform"
-                    value={form.department}
+                    id="auth-password"
+                    name="password"
+                    type="password"
+                    placeholder={
+                      showInviteRegistrationForm ? 'At least 6 characters' : 'Enter your password'
+                    }
+                    value={form.password}
                     onChange={handleChange}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    autoComplete={showInviteRegistrationForm ? 'new-password' : 'current-password'}
                   />
+                  {fieldErrors.password && <p className="field-error">{fieldErrors.password}</p>}
                 </div>
-              </>
-            )}
 
-            <div className="field">
-              <label htmlFor="auth-email">
-                <Mail size={15} />
-                <span>Work Email</span>
-                <span className="required-mark">*</span>
-              </label>
-              <input
-                id="auth-email"
-                name="email"
-                type="email"
-                placeholder={portal === 'admin' ? 'admin@company.com' : 'you@company.com'}
-                value={form.email}
-                onChange={handleChange}
-                aria-invalid={Boolean(fieldErrors.email)}
-                autoComplete="email"
-              />
-              {fieldErrors.email && <p className="field-error">{fieldErrors.email}</p>}
-            </div>
+                <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
+                  <span>
+                    {submitting
+                      ? 'Authenticating...'
+                      : portal === 'admin'
+                      ? 'Sign in to Admin Portal'
+                      : showInviteRegistrationForm
+                      ? 'Activate Intern Account'
+                      : 'Sign in as Intern'}
+                  </span>
+                  <ArrowRight size={16} />
+                </button>
+              </form>
 
-            <div className="field">
-              <label htmlFor="auth-password">
-                <Lock size={15} />
-                <span>Password</span>
-                <span className="required-mark">*</span>
-              </label>
-              <input
-                id="auth-password"
-                name="password"
-                type="password"
-                placeholder="Enter your password"
-                value={form.password}
-                onChange={handleChange}
-                aria-invalid={Boolean(fieldErrors.password)}
-                autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-              />
-              {fieldErrors.password && <p className="field-error">{fieldErrors.password}</p>}
-            </div>
-
-            <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
-              <span>
-                {submitting
-                  ? 'Authenticating...'
-                  : portal === 'admin'
-                  ? 'Sign in to Admin Portal'
-                  : authMode === 'register'
-                  ? 'Create Intern Account'
-                  : 'Sign in as Intern'}
-              </span>
-              <ArrowRight size={16} />
-            </button>
-          </form>
-
-          {portal === 'intern' && (
-            <div className="auth-switch">
-              {authMode === 'login' ? (
-                <p>
-                  New intern joining the team?{' '}
-                  <button
-                    type="button"
-                    className="text-link-btn"
-                    onClick={() => {
-                      setAuthMode('register');
-                      setError('');
-                      setFieldErrors({});
-                    }}
-                  >
-                    Create an intern account
-                  </button>
-                </p>
-              ) : (
-                <p>
-                  Already have an intern account?{' '}
-                  <button
-                    type="button"
-                    className="text-link-btn"
-                    onClick={() => {
-                      setAuthMode('login');
-                      setError('');
-                      setFieldErrors({});
-                    }}
-                  >
-                    Sign in instead
-                  </button>
-                </p>
+              {portal === 'intern' && (
+                <div className="auth-switch">
+                  {showInviteRegistrationForm ? (
+                    <p>
+                      Already activated your account?{' '}
+                      <button type="button" className="text-link-btn" onClick={clearInviteMode}>
+                        Sign in instead
+                      </button>
+                    </p>
+                  ) : (
+                    <p>
+                      Accounts are invite-only. Contact your admin for an invitation link.
+                    </p>
+                  )}
+                </div>
               )}
-            </div>
+            </>
           )}
         </div>
       </div>

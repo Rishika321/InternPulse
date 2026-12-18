@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Sparkles,
   UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -33,6 +34,7 @@ export default function SidebarLayout() {
   const navItems = isAdmin
     ? [
         { to: '/admin', label: 'Admin Dashboard', icon: LayoutDashboard, end: true },
+        { to: '/admin/invites', label: 'Invite Interns', icon: UserPlus },
         { to: '/updates', label: 'All Updates', icon: ListFilter },
         { to: '/reports', label: 'CSV Reports', icon: FileSpreadsheet },
         { to: '/submit', label: 'Submit Update', icon: ClipboardEdit },

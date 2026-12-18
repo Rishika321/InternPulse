@@ -7,10 +7,15 @@ export function loginUser({ email, password, portalRole }) {
   });
 }
 
-export function registerIntern({ name, email, password, department }) {
+export function validateInviteToken(token) {
+  const params = new URLSearchParams({ token });
+  return apiRequest(`/api/auth/invite?${params.toString()}`);
+}
+
+export function registerIntern({ inviteToken, name, email, password, department }) {
   return apiRequest('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ name, email, password, department }),
+    body: JSON.stringify({ inviteToken, name, email, password, department }),
   });
 }
 

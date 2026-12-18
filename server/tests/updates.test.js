@@ -6,12 +6,14 @@ const path = require('node:path');
 const http = require('node:http');
 const { FileUpdateStore } = require('../src/storage/updateStore');
 const { FileUserStore, seedInitialUsersIfEmpty } = require('../src/storage/userStore');
+const { FileInviteStore } = require('../src/storage/inviteStore');
 const { createApp } = require('../src/app');
 
 async function startTestServer({ preSeedLegacyUpdate = false } = {}) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'intern-tracker-'));
   const dataFile = path.join(tempDir, 'updates.json');
   const usersFile = path.join(tempDir, 'users.json');
+  const invitesFile = path.join(tempDir, 'invites.json');
 
   if (preSeedLegacyUpdate) {
     // Simulate a legacy update saved before status/comments/userId existed
@@ -37,15 +39,19 @@ async function startTestServer({ preSeedLegacyUpdate = false } = {}) {
 
   const updateStore = new FileUpdateStore(dataFile);
   const userStore = new FileUserStore(usersFile);
+  const inviteStore = new FileInviteStore(invitesFile);
   await seedInitialUsersIfEmpty(userStore);
 
-  const app = createApp({ updateStore, userStore });
+  const app = createApp({ updateStore, userStore, inviteStore });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
 
   return {
     baseUrl: `http://127.0.0.1:${port}`,
+    invitesFile,
+    inviteStore,
+    userStore,
     cleanup: async () => {
       await new Promise((resolve) => server.close(resolve));
       await fs.rm(tempDir, { recursive: true, force: true });
@@ -103,8 +109,8 @@ test('Authentication enforces JWT, separate Intern/Admin portals, and intern reg
     assert.ok(adminLogin.body.token);
     assert.equal(adminLogin.body.user.role, 'admin');
 
-    // Intern self-registration works and assigns intern role
-    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+    // Public self-registration without an invitation must be rejected
+    const publicRegRes = await fetch(`${baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -114,10 +120,9 @@ test('Authentication enforces JWT, separate Intern/Admin portals, and intern reg
         department: 'Mobile',
       }),
     });
-    assert.equal(regRes.status, 201);
-    const regBody = await regRes.json();
-    assert.equal(regBody.user.role, 'intern');
-    assert.ok(regBody.token);
+    assert.equal(publicRegRes.status, 403);
+    const publicRegBody = await publicRegRes.json();
+    assert.match(publicRegBody.error, /invitation/i);
   } finally {
     await cleanup();
   }
@@ -372,6 +377,330 @@ test('POST /api/auth/change-password validates fields, enforces admin RBAC, veri
     const newLogin = await login(baseUrl, 'admin@company.com', 'NewAdmin@123', 'admin');
     assert.equal(newLogin.status, 200);
     assert.ok(newLogin.body.token);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('Invite-only registration enforces admin RBAC, hashed token storage, email binding, expiry, revocation, single-use, and safe failure rollback', async () => {
+  const { baseUrl, invitesFile, inviteStore, userStore, cleanup } = await startTestServer();
+  try {
+    const { body: internAuth } = await login(baseUrl, 'aarav@company.com', 'Intern@123', 'intern');
+    const { body: adminAuth } = await login(baseUrl, 'admin@company.com', 'Admin@123', 'admin');
+
+    // Non-admins and unauthenticated users cannot manage invites
+    const unauthInviteRes = await fetch(`${baseUrl}/api/admin/invites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'priya@company.com' }),
+    });
+    assert.equal(unauthInviteRes.status, 401);
+
+    const internInviteRes = await fetch(`${baseUrl}/api/admin/invites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${internAuth.token}`,
+      },
+      body: JSON.stringify({ email: 'priya@company.com' }),
+    });
+    assert.equal(internInviteRes.status, 403);
+
+    // Inviting an already registered user returns 409
+    const dupUserInvite = await fetch(`${baseUrl}/api/admin/invites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({ email: 'aarav@company.com' }),
+    });
+    assert.equal(dupUserInvite.status, 409);
+
+    // Admin creates an invitation for Priya
+    const createRes = await fetch(`${baseUrl}/api/admin/invites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({
+        email: 'priya@company.com',
+        name: 'Priya Sharma',
+        department: 'Mobile',
+        expiresInHours: 48,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.ok(created.inviteToken);
+    assert.equal(created.invite.email, 'priya@company.com');
+    assert.equal(created.invite.status, 'pending');
+    assert.equal(created.invite.tokenHash, undefined);
+
+    // Raw token must never be stored in plaintext on disk
+    const storedInvitesRaw = await fs.readFile(invitesFile, 'utf8');
+    assert.equal(storedInvitesRaw.includes(created.inviteToken), false);
+
+    // Admin listing omits tokenHash
+    const listInvitesRes = await fetch(`${baseUrl}/api/admin/invites`, {
+      headers: { Authorization: `Bearer ${adminAuth.token}` },
+    });
+    assert.equal(listInvitesRes.status, 200);
+    const listInvitesBody = await listInvitesRes.json();
+    assert.equal(listInvitesBody.invites.length, 1);
+    assert.equal(listInvitesBody.invites[0].tokenHash, undefined);
+
+    // Public verification succeeds for valid token and fails for bogus token
+    const checkValid = await fetch(
+      `${baseUrl}/api/auth/invite?token=${encodeURIComponent(created.inviteToken)}`
+    );
+    assert.equal(checkValid.status, 200);
+    const checkValidBody = await checkValid.json();
+    assert.equal(checkValidBody.invite.email, 'priya@company.com');
+
+    const checkBogus = await fetch(`${baseUrl}/api/auth/invite?token=invalid-token-value`);
+    assert.equal(checkBogus.status, 404);
+
+    // Email mismatch rejected without consuming invite
+    const wrongEmailRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteToken: created.inviteToken,
+        name: 'Mallory',
+        email: 'mallory@company.com',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(wrongEmailRes.status, 403);
+
+    // If user creation fails transiently, invite consumption must be rolled back safely
+    const originalCreate = userStore.create.bind(userStore);
+    userStore.create = async () => {
+      throw new Error('Simulated transient DB error');
+    };
+    const failedCreateRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteToken: created.inviteToken,
+        name: 'Priya Sharma',
+        email: 'priya@company.com',
+        password: 'Password123',
+        department: 'Mobile',
+      }),
+    });
+    assert.equal(failedCreateRes.status, 500);
+    userStore.create = originalCreate;
+
+    // Invitation must still be usable after failed account creation
+    const verifyAfterRollback = await fetch(
+      `${baseUrl}/api/auth/invite?token=${encodeURIComponent(created.inviteToken)}`
+    );
+    assert.equal(verifyAfterRollback.status, 200);
+
+    // Concurrent registration attempts with the same invite must allow only ONE account
+    const [raceA, raceB] = await Promise.all([
+      fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inviteToken: created.inviteToken,
+          name: 'Priya Sharma',
+          email: 'priya@company.com',
+          password: 'Password123',
+          department: 'Mobile',
+        }),
+      }),
+      fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inviteToken: created.inviteToken,
+          name: 'Priya Duplicate',
+          email: 'priya@company.com',
+          password: 'Password123',
+          department: 'Mobile',
+        }),
+      }),
+    ]);
+
+    const raceStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+    assert.equal(raceStatuses[0], 201);
+    assert.ok([409, 410].includes(raceStatuses[1]));
+
+    // Reusing the consumed invite afterwards is rejected (410)
+    const reuseRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteToken: created.inviteToken,
+        name: 'Priya Again',
+        email: 'priya@company.com',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(reuseRes.status, 410);
+
+    // Newly invited intern can log in normally
+    const priyaLogin = await login(baseUrl, 'priya@company.com', 'Password123', 'intern');
+    assert.equal(priyaLogin.status, 200);
+    assert.equal(priyaLogin.body.user.role, 'intern');
+    assert.equal(priyaLogin.body.user.department, 'Mobile');
+
+    // Expired invite is rejected
+    const { rawToken: expiredToken } = await inviteStore.create({
+      email: 'expired@company.com',
+      name: 'Expired User',
+      role: 'intern',
+      expiresAt: new Date(Date.now() - 60 * 1000),
+    });
+    const expiredVerify = await fetch(
+      `${baseUrl}/api/auth/invite?token=${encodeURIComponent(expiredToken)}`
+    );
+    assert.equal(expiredVerify.status, 410);
+
+    const expiredRegister = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteToken: expiredToken,
+        name: 'Expired User',
+        email: 'expired@company.com',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(expiredRegister.status, 410);
+
+    // Revoked invite is rejected
+    const revokeTargetRes = await fetch(`${baseUrl}/api/admin/invites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({ email: 'revoked@company.com' }),
+    });
+    assert.equal(revokeTargetRes.status, 201);
+    const revokeTargetBody = await revokeTargetRes.json();
+
+    const revokeAction = await fetch(
+      `${baseUrl}/api/admin/invites/${encodeURIComponent(revokeTargetBody.invite.id)}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminAuth.token}` },
+      }
+    );
+    assert.equal(revokeAction.status, 200);
+
+    const revokedRegister = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteToken: revokeTargetBody.inviteToken,
+        name: 'Revoked User',
+        email: 'revoked@company.com',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(revokedRegister.status, 410);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('Re-inviting preserves expired invite status and duplicate-key error (11000) does not release invite', async () => {
+  const { baseUrl, inviteStore, userStore, cleanup } = await startTestServer();
+  try {
+    const { body: adminAuth } = await login(baseUrl, 'admin@company.com', 'Admin@123', 'admin');
+
+    // Create an already-expired invite for alex@company.com
+    const { invite: expiredInvite } = await inviteStore.create({
+      email: 'alex@company.com',
+      name: 'Alex Old',
+      role: 'intern',
+      expiresAt: new Date(Date.now() - 60 * 1000),
+    });
+
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Create an unexpired pending invite for alex@company.com
+    const firstPendingRes = await fetch(`${baseUrl}/api/admin/invites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({ email: 'alex@company.com', name: 'Alex Pending 1' }),
+    });
+    assert.equal(firstPendingRes.status, 201);
+    const firstPendingBody = await firstPendingRes.json();
+
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Re-inviting alex@company.com should revoke only the pending unexpired invite, leaving the expired one expired
+    const secondPendingRes = await fetch(`${baseUrl}/api/admin/invites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({ email: 'alex@company.com', name: 'Alex Pending 2' }),
+    });
+    assert.equal(secondPendingRes.status, 201);
+    const secondPendingBody = await secondPendingRes.json();
+
+    const listRes = await fetch(`${baseUrl}/api/admin/invites`, {
+      headers: { Authorization: `Bearer ${adminAuth.token}` },
+    });
+    assert.equal(listRes.status, 200);
+    const { invites } = await listRes.json();
+
+    const expiredAfter = invites.find((i) => i.id === expiredInvite.id);
+    const firstPendingAfter = invites.find((i) => i.id === firstPendingBody.invite.id);
+    const secondPendingAfter = invites.find((i) => i.id === secondPendingBody.invite.id);
+
+    assert.equal(expiredAfter.status, 'expired');
+    assert.equal(expiredAfter.revokedAt, null);
+    assert.equal(firstPendingAfter.status, 'revoked');
+    assert.ok(firstPendingAfter.revokedAt);
+    assert.equal(secondPendingAfter.status, 'pending');
+
+    // Duplicate-key error (code 11000) during userStore.create must NOT release the invite
+    const originalCreate = userStore.create.bind(userStore);
+    userStore.create = async () => {
+      const dupErr = new Error('E11000 duplicate key error');
+      dupErr.code = 11000;
+      throw dupErr;
+    };
+
+    const dupRegRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inviteToken: secondPendingBody.inviteToken,
+        name: 'Alex Pending 2',
+        email: 'alex@company.com',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(dupRegRes.status, 409);
+    userStore.create = originalCreate;
+
+    // Invite must remain consumed (used) and rejected on subsequent verification/use
+    const verifyAfterDup = await fetch(
+      `${baseUrl}/api/auth/invite?token=${encodeURIComponent(secondPendingBody.inviteToken)}`
+    );
+    assert.equal(verifyAfterDup.status, 410);
+
+    const listAfterDup = await fetch(`${baseUrl}/api/admin/invites`, {
+      headers: { Authorization: `Bearer ${adminAuth.token}` },
+    });
+    const { invites: invitesAfterDup } = await listAfterDup.json();
+    const consumedInvite = invitesAfterDup.find((i) => i.id === secondPendingBody.invite.id);
+    assert.equal(consumedInvite.status, 'used');
+    assert.ok(consumedInvite.usedAt);
   } finally {
     await cleanup();
   }
