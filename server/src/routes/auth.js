@@ -6,7 +6,23 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-function createAuthRouter(userStore, { authenticate, authorize }) {
+function resolveInviteProblem(invite) {
+  if (!invite) {
+    return { status: 404, error: 'Invitation link is invalid.' };
+  }
+  if (invite.status === 'used') {
+    return { status: 410, error: 'This invitation has already been used.' };
+  }
+  if (invite.status === 'revoked') {
+    return { status: 410, error: 'This invitation has been revoked.' };
+  }
+  if (invite.status === 'expired') {
+    return { status: 410, error: 'This invitation has expired.' };
+  }
+  return null;
+}
+
+function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
   const router = express.Router();
 
   router.post('/login', async (req, res, next) => {
@@ -52,15 +68,57 @@ function createAuthRouter(userStore, { authenticate, authorize }) {
     }
   });
 
+  router.get('/invite', async (req, res, next) => {
+    try {
+      if (!inviteStore) {
+        return res.status(503).json({ error: 'Invitation service is not configured.' });
+      }
+      const token = typeof req.query?.token === 'string' ? req.query.token.trim() : '';
+      if (!token) {
+        return res.status(400).json({ error: 'Invitation token is required.' });
+      }
+
+      const invite = await inviteStore.findByRawToken(token);
+      const problem = resolveInviteProblem(invite);
+      if (problem) {
+        return res.status(problem.status).json({ error: problem.error });
+      }
+
+      return res.json({
+        invite: {
+          email: invite.email,
+          name: invite.name,
+          department: invite.department,
+          role: invite.role,
+          expiresAt: invite.expiresAt,
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   router.post('/register', async (req, res, next) => {
     try {
+      const inviteToken =
+        typeof req.body?.inviteToken === 'string' ? req.body.inviteToken.trim() : '';
+
+      // Enforce invite-only signup on the backend regardless of client UI state.
+      if (!inviteToken) {
+        return res.status(403).json({
+          error: 'Public registration is disabled. A valid invitation is required.',
+        });
+      }
+
+      if (!inviteStore) {
+        return res.status(503).json({ error: 'Invitation service is not configured.' });
+      }
+
       const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
       const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
-      const department =
-        typeof req.body?.department === 'string' && req.body.department.trim()
-          ? req.body.department.trim()
-          : 'Engineering';
+      const departmentInput =
+        typeof req.body?.department === 'string' ? req.body.department.trim() : '';
 
       const fields = {};
       if (!name) {
@@ -74,12 +132,26 @@ function createAuthRouter(userStore, { authenticate, authorize }) {
       if (!password || password.length < 6) {
         fields.password = 'Password must be at least 6 characters.';
       }
-      if (department.length > 60) {
+      if (departmentInput.length > 60) {
         fields.department = 'Department must be 60 characters or less.';
       }
 
       if (Object.keys(fields).length > 0) {
         return res.status(400).json({ error: 'Please check the highlighted fields.', fields });
+      }
+
+      const invite = await inviteStore.findByRawToken(inviteToken);
+      const problem = resolveInviteProblem(invite);
+      if (problem) {
+        const statusCode = problem.status === 404 ? 403 : problem.status;
+        return res.status(statusCode).json({ error: problem.error });
+      }
+
+      if (invite.email !== email) {
+        return res.status(403).json({
+          error: 'This invitation was issued for a different email address.',
+          fields: { email: 'Email must match the invited address.' },
+        });
       }
 
       const existing = await userStore.findByEmail(email);
@@ -91,24 +163,43 @@ function createAuthRouter(userStore, { authenticate, authorize }) {
       }
 
       const passwordHash = await bcrypt.hash(password, 10);
-      // Public self-registration is strictly scoped to intern role.
-      const created = await userStore.create({
-        name,
-        email,
-        passwordHash,
-        role: 'intern',
-        department,
-      });
+      const department = departmentInput || invite.department || 'Engineering';
+
+      // Atomically claim the invite so concurrent requests cannot create duplicate accounts.
+      const claimedInvite = await inviteStore.consumeByRawToken(inviteToken, email);
+      if (!claimedInvite) {
+        const latest = await inviteStore.findByRawToken(inviteToken);
+        const latestProblem = resolveInviteProblem(latest);
+        return res.status(latestProblem ? latestProblem.status : 409).json({
+          error: latestProblem?.error || 'This invitation has already been used or is no longer valid.',
+        });
+      }
+
+      let created;
+      try {
+        // Role is strictly derived from the invitation record.
+        created = await userStore.create({
+          name,
+          email: claimedInvite.email,
+          passwordHash,
+          role: claimedInvite.role || 'intern',
+          department,
+        });
+      } catch (createErr) {
+        if (createErr && createErr.code === 11000) {
+          return res.status(409).json({
+            error: 'An account with this email already exists.',
+            fields: { email: 'Email is already registered.' },
+          });
+        }
+        // Release the invitation claim if account creation fails so valid invites aren't lost.
+        await inviteStore.releaseConsumption(claimedInvite.id, claimedInvite.usedAt).catch(() => {});
+        return next(createErr);
+      }
 
       const token = signToken(created);
       return res.status(201).json({ token, user: created });
     } catch (err) {
-      if (err && err.code === 11000) {
-        return res.status(409).json({
-          error: 'An account with this email already exists.',
-          fields: { email: 'Email is already registered.' },
-        });
-      }
       return next(err);
     }
   });

@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Update = require('../models/Update');
 const { MongoUserStore, FileUserStore, seedInitialUsersIfEmpty } = require('./userStore');
+const { MongoInviteStore, FileInviteStore } = require('./inviteStore');
 
 const VALID_STATUSES = Update.UPDATE_STATUSES || ['Completed', 'In Progress', 'Blocked'];
 
@@ -325,14 +326,17 @@ async function createStores({
   storageMode = (process.env.STORAGE_MODE || 'auto').toLowerCase(),
   dataFilePath = path.resolve(__dirname, '../../data/updates.json'),
   usersFilePath = path.resolve(__dirname, '../../data/users.json'),
+  invitesFilePath = path.resolve(__dirname, '../../data/invites.json'),
   seedUsers = true,
 } = {}) {
   let updateStore;
   let userStore;
+  let inviteStore;
 
   if (storageMode === 'file') {
     updateStore = new FileUpdateStore(dataFilePath);
     userStore = new FileUserStore(usersFilePath);
+    inviteStore = new FileInviteStore(invitesFilePath);
   } else {
     try {
       await mongoose.connect(mongoUri, {
@@ -340,6 +344,7 @@ async function createStores({
       });
       updateStore = new MongoUpdateStore();
       userStore = new MongoUserStore();
+      inviteStore = new MongoInviteStore();
     } catch (err) {
       if (storageMode === 'mongodb') {
         throw err;
@@ -349,6 +354,7 @@ async function createStores({
       );
       updateStore = new FileUpdateStore(dataFilePath);
       userStore = new FileUserStore(usersFilePath);
+      inviteStore = new FileInviteStore(invitesFilePath);
     }
   }
 
@@ -356,7 +362,7 @@ async function createStores({
     await seedInitialUsersIfEmpty(userStore);
   }
 
-  return { updateStore, userStore };
+  return { updateStore, userStore, inviteStore };
 }
 
 async function createStore(options = {}) {

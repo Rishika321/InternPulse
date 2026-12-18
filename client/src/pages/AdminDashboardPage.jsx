@@ -9,6 +9,7 @@ import {
   Download,
   KeyRound,
   RefreshCw,
+  UserPlus,
   Users,
   ArrowRight,
 } from 'lucide-react';
@@ -107,6 +108,10 @@ export default function AdminDashboardPage() {
             <Download size={15} />
             <span>{exporting === 'weekly' ? 'Exporting...' : 'Weekly CSV'}</span>
           </button>
+          <Link to="/admin/invites" className="btn btn-secondary">
+            <UserPlus size={15} />
+            <span>Invite Intern</span>
+          </Link>
           <Link to="/admin/change-password" className="btn btn-secondary">
             <KeyRound size={15} />
             <span>Change Password</span>

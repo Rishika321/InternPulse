@@ -7,6 +7,23 @@ export function fetchAdminStats({ date = '' } = {}) {
   return apiRequest(`/api/admin/stats?${params.toString()}`);
 }
 
+export function fetchInvites() {
+  return apiRequest('/api/admin/invites');
+}
+
+export function createInvite({ email, name = '', department = 'Engineering', expiresInHours = 72 }) {
+  return apiRequest('/api/admin/invites', {
+    method: 'POST',
+    body: JSON.stringify({ email, name, department, expiresInHours }),
+  });
+}
+
+export function revokeInvite(inviteId) {
+  return apiRequest(`/api/admin/invites/${encodeURIComponent(inviteId)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function downloadCsvReport({ range = 'daily', date = '', name = '', status = '' } = {}) {
   const params = new URLSearchParams();
   params.set('range', range);

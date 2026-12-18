@@ -1,6 +1,10 @@
 const express = require('express');
 const { getDateKey, VALID_STATUSES } = require('../storage/updateStore');
 
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 function shiftDateKey(dateStr, deltaDays) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
@@ -27,10 +31,104 @@ function formatDayLabel(dateStr) {
   });
 }
 
-function createAdminRouter({ updateStore, userStore }, { authenticate, authorize }) {
+function createAdminRouter({ updateStore, userStore, inviteStore }, { authenticate, authorize }) {
   const router = express.Router();
 
   router.use(authenticate, authorize('admin'));
+
+  router.get('/invites', async (_req, res, next) => {
+    try {
+      if (!inviteStore) {
+        return res.status(503).json({ error: 'Invitation service is not configured.' });
+      }
+      const invites = await inviteStore.list();
+      return res.json({ invites });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/invites', async (req, res, next) => {
+    try {
+      if (!inviteStore) {
+        return res.status(503).json({ error: 'Invitation service is not configured.' });
+      }
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const department =
+        typeof req.body?.department === 'string' && req.body.department.trim()
+          ? req.body.department.trim()
+          : 'Engineering';
+      const rawHours = req.body?.expiresInHours;
+      const expiresInHours =
+        rawHours === undefined || rawHours === null || rawHours === '' ? 72 : Number(rawHours);
+
+      const fields = {};
+      if (!email || !isValidEmail(email)) {
+        fields.email = 'Please enter a valid intern email address.';
+      }
+      if (name.length > 80) {
+        fields.name = 'Name must be 80 characters or less.';
+      }
+      if (department.length > 60) {
+        fields.department = 'Department must be 60 characters or less.';
+      }
+      if (!Number.isFinite(expiresInHours) || expiresInHours < 1 || expiresInHours > 720) {
+        fields.expiresInHours = 'Expiry must be between 1 and 720 hours.';
+      }
+
+      if (Object.keys(fields).length > 0) {
+        return res.status(400).json({ error: 'Please check the invitation fields.', fields });
+      }
+
+      const existingUser = await userStore.findByEmail(email);
+      if (existingUser) {
+        return res.status(409).json({
+          error: 'An account with this email already exists.',
+          fields: { email: 'This email is already registered.' },
+        });
+      }
+
+      const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
+      const { invite, rawToken } = await inviteStore.create({
+        email,
+        name,
+        department,
+        role: 'intern',
+        invitedBy: { id: req.user.id, name: req.user.name },
+        expiresAt,
+      });
+
+      return res.status(201).json({
+        invite,
+        inviteToken: rawToken,
+        invitePath: `/login?invite=${rawToken}`,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.delete('/invites/:id', async (req, res, next) => {
+    try {
+      if (!inviteStore) {
+        return res.status(503).json({ error: 'Invitation service is not configured.' });
+      }
+      const result = await inviteStore.revokeById(req.params.id);
+      if (result.status === 'not_found') {
+        return res.status(404).json({ error: 'Invitation not found.' });
+      }
+      if (result.status === 'already_used') {
+        return res.status(400).json({ error: 'Cannot revoke an invitation that has already been used.' });
+      }
+      if (result.status === 'already_revoked') {
+        return res.status(400).json({ error: 'Invitation is already revoked.' });
+      }
+      return res.json({ invite: result.invite });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   router.get('/stats', async (req, res, next) => {
     try {

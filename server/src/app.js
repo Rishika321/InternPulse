@@ -8,9 +8,10 @@ const { createUpdatesRouter } = require('./routes/updates');
 const { createAdminRouter } = require('./routes/admin');
 const { createReportsRouter } = require('./routes/reports');
 
-function createApp(storesOrUpdateStore, maybeUserStore) {
+function createApp(storesOrUpdateStore, maybeUserStore, maybeInviteStore) {
   const updateStore = storesOrUpdateStore?.updateStore || storesOrUpdateStore;
   const userStore = storesOrUpdateStore?.userStore || maybeUserStore;
+  const inviteStore = storesOrUpdateStore?.inviteStore || maybeInviteStore || null;
 
   const app = express();
   const authMiddleware = createAuthMiddleware(userStore);
@@ -25,9 +26,9 @@ function createApp(storesOrUpdateStore, maybeUserStore) {
     });
   });
 
-  app.use('/api/auth', createAuthRouter(userStore, authMiddleware));
+  app.use('/api/auth', createAuthRouter(userStore, inviteStore, authMiddleware));
   app.use('/api/updates', createUpdatesRouter(updateStore, authMiddleware));
-  app.use('/api/admin', createAdminRouter({ updateStore, userStore }, authMiddleware));
+  app.use('/api/admin', createAdminRouter({ updateStore, userStore, inviteStore }, authMiddleware));
   app.use('/api/reports', createReportsRouter(updateStore, authMiddleware));
 
   const clientDistPath = path.resolve(__dirname, '../../client/dist');
