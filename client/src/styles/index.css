@@ -442,64 +442,9 @@ select {
 }
 
 .auth-hero > p {
-  margin: 0 0 24px;
+  margin: 0;
   color: var(--text-muted);
   font-size: 1rem;
-}
-
-.demo-box {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
-}
-
-.demo-box h3 {
-  margin: 0 0 10px;
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
-}
-
-.demo-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 8px;
-}
-
-.demo-btn {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface-muted);
-  text-align: left;
-  cursor: pointer;
-  color: var(--text);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.demo-btn:hover {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-}
-
-.demo-btn div {
-  display: flex;
-  flex-direction: column;
-}
-
-.demo-btn strong {
-  font-size: 0.85rem;
-}
-
-.demo-btn span {
-  font-size: 0.78rem;
-  color: var(--text-muted);
 }
 
 .auth-card {

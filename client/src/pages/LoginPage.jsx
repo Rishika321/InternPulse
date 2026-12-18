@@ -55,28 +55,6 @@ export default function LoginPage() {
     if (error) setError('');
   }
 
-  function fillDemo(role) {
-    setError('');
-    setFieldErrors({});
-    if (role === 'admin') {
-      setPortal('admin');
-      setAuthMode('login');
-      setForm((prev) => ({
-        ...prev,
-        email: 'admin@company.com',
-        password: 'Admin@123',
-      }));
-    } else {
-      setPortal('intern');
-      setAuthMode('login');
-      setForm((prev) => ({
-        ...prev,
-        email: 'aarav@company.com',
-        password: 'Intern@123',
-      }));
-    }
-  }
-
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
@@ -146,34 +124,6 @@ export default function LoginPage() {
             Role-based standup workspace for engineering interns and team leads. Log daily work,
             flag blockers early, leave manager feedback, and export reports.
           </p>
-
-          <div className="demo-box">
-            <h3>Demo Accounts (Click to autofill)</h3>
-            <div className="demo-grid">
-              <button
-                type="button"
-                className="demo-btn"
-                onClick={() => fillDemo('intern')}
-              >
-                <UserCheck size={16} />
-                <div>
-                  <strong>Intern Portal</strong>
-                  <span>aarav@company.com / Intern@123</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="demo-btn"
-                onClick={() => fillDemo('admin')}
-              >
-                <ShieldCheck size={16} />
-                <div>
-                  <strong>Admin Portal</strong>
-                  <span>admin@company.com / Admin@123</span>
-                </div>
-              </button>
-            </div>
-          </div>
         </div>
 
         <div className="card auth-card">
