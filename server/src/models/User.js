@@ -22,7 +22,7 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['intern', 'admin'],
+      enum: ['intern', 'mentor', 'admin'],
       default: 'intern',
     },
     department: {
@@ -31,6 +31,18 @@ const userSchema = new mongoose.Schema(
       trim: true,
       maxlength: 60,
     },
+    // Only meaningful for interns. Must reference an existing user whose role is 'mentor'
+    // (enforced in the admin assignment route). null = unassigned.
+    mentorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    // Disabled accounts cannot log in or use an existing token.
+    disabled: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
@@ -38,6 +50,7 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ role: 1 });
+userSchema.index({ mentorId: 1 });
 
 userSchema.set('toJSON', {
   transform: (_doc, ret) => {
@@ -45,6 +58,8 @@ userSchema.set('toJSON', {
     delete ret._id;
     delete ret.__v;
     delete ret.passwordHash;
+    ret.mentorId = ret.mentorId ? ret.mentorId.toString() : null;
+    ret.disabled = Boolean(ret.disabled);
     return ret;
   },
 });

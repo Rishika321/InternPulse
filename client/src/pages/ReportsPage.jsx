@@ -19,7 +19,8 @@ function getTodayInputValue() {
 }
 
 export default function ReportsPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isMentor } = useAuth();
+  const seesTeam = isAdmin || isMentor;
   const [date, setDate] = useState(getTodayInputValue);
   const [name, setName] = useState('');
   const [status, setStatus] = useState('');
@@ -35,7 +36,7 @@ export default function ReportsPage() {
       const filename = await downloadCsvReport({
         range,
         date,
-        name: isAdmin ? name : '',
+        name: seesTeam ? name : '',
         status,
       });
       setSuccessFile(filename);
@@ -50,9 +51,9 @@ export default function ReportsPage() {
     <section className="page-section narrow">
       <div className="page-header">
         <span className="eyebrow">CSV Exports</span>
-        <h1>{isAdmin ? 'Daily & Weekly Reports' : 'Export My Updates'}</h1>
+        <h1>{seesTeam ? 'Daily & Weekly Reports' : 'Export My Updates'}</h1>
         <p className="subtitle">
-          {isAdmin
+          {seesTeam
             ? 'Download structured CSV reports of intern daily check-ins, statuses, blockers, and manager feedback.'
             : 'Download a CSV archive of your daily or weekly standup updates.'}
         </p>
@@ -117,7 +118,7 @@ export default function ReportsPage() {
             </select>
           </div>
 
-          {isAdmin && (
+          {seesTeam && (
             <div className="field span-2">
               <label htmlFor="report-name">
                 <Filter size={15} />

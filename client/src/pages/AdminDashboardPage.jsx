@@ -14,6 +14,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { downloadCsvReport, fetchAdminStats } from '../api/admin';
+import { fetchMyStats } from '../api/stats';
 import StatusBadge from '../components/StatusBadge';
 import WeeklyActivityChart from '../components/WeeklyActivityChart';
 
@@ -25,7 +26,30 @@ function getTodayInputValue() {
   return `${y}-${m}-${d}`;
 }
 
-export default function AdminDashboardPage() {
+const SCOPE_COPY = {
+  admin: {
+    eyebrow: 'Executive Overview',
+    title: 'Admin Dashboard',
+    subtitle: 'Monitor intern check-ins, pending updates, weekly velocity, and blockers.',
+    emptyInterns: 'No registered interns yet.',
+  },
+  mentor: {
+    eyebrow: 'Mentor Overview',
+    title: 'Mentor Dashboard',
+    subtitle: 'Track check-ins, progress, and blockers for the interns assigned to you.',
+    emptyInterns: 'No interns are assigned to you yet. Ask an admin to assign interns.',
+  },
+  intern: {
+    eyebrow: 'My Progress',
+    title: 'My Progress',
+    subtitle: 'Your own check-ins, statuses, and weekly activity.',
+    emptyInterns: 'No data yet.',
+  },
+};
+
+export default function AdminDashboardPage({ scope = 'admin' }) {
+  const copy = SCOPE_COPY[scope] || SCOPE_COPY.admin;
+  const isAdminScope = scope === 'admin';
   const [selectedDate, setSelectedDate] = useState(getTodayInputValue);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -36,7 +60,9 @@ export default function AdminDashboardPage() {
     setLoading(true);
     setError('');
     try {
-      const data = await fetchAdminStats({ date: targetDate });
+      const data = isAdminScope
+        ? await fetchAdminStats({ date: targetDate })
+        : await fetchMyStats({ date: targetDate });
       setStats(data);
     } catch (err) {
       setError(err.message || 'Failed to load dashboard metrics.');
@@ -47,7 +73,7 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     loadDashboard(selectedDate);
-  }, [selectedDate]);
+  }, [selectedDate, scope]);
 
   async function handleExport(range) {
     setExporting(range);
@@ -70,10 +96,10 @@ export default function AdminDashboardPage() {
     <section className="page-section">
       <div className="page-header split">
         <div>
-          <span className="eyebrow">Executive Overview</span>
-          <h1>Admin Dashboard</h1>
+          <span className="eyebrow">{copy.eyebrow}</span>
+          <h1>{copy.title}</h1>
           <p className="subtitle">
-            Monitor intern check-ins, pending updates, weekly velocity, and blockers.
+            {copy.subtitle}
             {stats?.storageMode
               ? ` · Storage: ${stats.storageMode === 'mongodb' ? 'MongoDB' : 'JSON file'}`
               : ''}
@@ -108,14 +134,22 @@ export default function AdminDashboardPage() {
             <Download size={15} />
             <span>{exporting === 'weekly' ? 'Exporting...' : 'Weekly CSV'}</span>
           </button>
-          <Link to="/admin/invites" className="btn btn-secondary">
-            <UserPlus size={15} />
-            <span>Invite Intern</span>
-          </Link>
-          <Link to="/admin/change-password" className="btn btn-secondary">
-            <KeyRound size={15} />
-            <span>Change Password</span>
-          </Link>
+          {isAdminScope && (
+            <>
+              <Link to="/admin/people" className="btn btn-secondary">
+                <Users size={15} />
+                <span>Mentors &amp; Interns</span>
+              </Link>
+              <Link to="/admin/invites" className="btn btn-secondary">
+                <UserPlus size={15} />
+                <span>Invite Users</span>
+              </Link>
+              <Link to="/admin/change-password" className="btn btn-secondary">
+                <KeyRound size={15} />
+                <span>Change Password</span>
+              </Link>
+            </>
+          )}
           <button
             type="button"
             className="btn btn-ghost"
@@ -294,7 +328,7 @@ export default function AdminDashboardPage() {
                     {stats.interns.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="table-empty">
-                          No registered interns yet.
+                          {copy.emptyInterns}
                         </td>
                       </tr>
                     ) : (

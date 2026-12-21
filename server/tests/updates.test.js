@@ -5,7 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { FileUpdateStore } = require('../src/storage/updateStore');
-const { FileUserStore, seedInitialUsersIfEmpty } = require('../src/storage/userStore');
+const { FileUserStore } = require('../src/storage/userStore');
+const { seedTestUsers } = require('./helpers/fixtures');
 const { FileInviteStore } = require('../src/storage/inviteStore');
 const { createApp } = require('../src/app');
 
@@ -40,7 +41,7 @@ async function startTestServer({ preSeedLegacyUpdate = false } = {}) {
   const updateStore = new FileUpdateStore(dataFile);
   const userStore = new FileUserStore(usersFile);
   const inviteStore = new FileInviteStore(invitesFile);
-  await seedInitialUsersIfEmpty(userStore);
+  await seedTestUsers(userStore);
 
   const app = createApp({ updateStore, userStore, inviteStore });
   const server = http.createServer(app);
@@ -199,9 +200,9 @@ test('Updates preserve legacy records, sort newest first, filter by name/date/st
     assert.equal(secondRes.status, 201);
     const secondBody = await secondRes.json();
 
-    // All updates newest first, including normalized legacy record
+    // Admin sees all updates newest first, including normalized legacy record
     const listRes = await fetch(`${baseUrl}/api/updates`, {
-      headers: { Authorization: `Bearer ${internAuth.token}` },
+      headers: { Authorization: `Bearer ${adminAuth.token}` },
     });
     assert.equal(listRes.status, 200);
     const listBody = await listRes.json();
@@ -213,19 +214,27 @@ test('Updates preserve legacy records, sort newest first, filter by name/date/st
 
     // Filter by status
     const blockedRes = await fetch(`${baseUrl}/api/updates?status=Blocked`, {
-      headers: { Authorization: `Bearer ${internAuth.token}` },
+      headers: { Authorization: `Bearer ${adminAuth.token}` },
     });
     const blockedBody = await blockedRes.json();
     assert.equal(blockedBody.updates.length, 1);
     assert.equal(blockedBody.updates[0].internName, 'Maya Lin');
 
-    // Filter by legacy date
+    // Filter by legacy date (legacy record without userId is visible to admin only)
     const legacyDateRes = await fetch(`${baseUrl}/api/updates?date=2026-12-10&tzOffset=0`, {
-      headers: { Authorization: `Bearer ${internAuth.token}` },
+      headers: { Authorization: `Bearer ${adminAuth.token}` },
     });
     const legacyDateBody = await legacyDateRes.json();
     assert.equal(legacyDateBody.updates.length, 1);
     assert.equal(legacyDateBody.updates[0].id, 'legacy-1');
+
+    // An intern only ever sees their own updates (no more cross-intern visibility)
+    const internOwnRes = await fetch(`${baseUrl}/api/updates`, {
+      headers: { Authorization: `Bearer ${internAuth.token}` },
+    });
+    const internOwnBody = await internOwnRes.json();
+    assert.equal(internOwnBody.updates.length, 1);
+    assert.equal(internOwnBody.updates[0].id, firstBody.update.id);
 
     // Intern cannot post admin feedback
     const internFeedbackRes = await fetch(`${baseUrl}/api/updates/${secondBody.update.id}/feedback`, {

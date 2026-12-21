@@ -4,6 +4,10 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 
+const ROLES = ['admin', 'mentor', 'intern'];
+// Fields an admin-facing "updateUser" call may change. Everything else is immutable here.
+const MUTABLE_USER_FIELDS = ['mentorId', 'disabled'];
+
 function sanitizeUser(user) {
   if (!user) return null;
   const { passwordHash, _id, __v, ...rest } = user;
@@ -13,9 +17,21 @@ function sanitizeUser(user) {
     email: rest.email,
     role: rest.role || 'intern',
     department: rest.department || 'Engineering',
+    mentorId: rest.mentorId ? String(rest.mentorId) : null,
+    disabled: Boolean(rest.disabled),
     createdAt: rest.createdAt,
     updatedAt: rest.updatedAt,
   };
+}
+
+function pickMutable(patch) {
+  const out = {};
+  for (const key of MUTABLE_USER_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(patch || {}, key)) {
+      out[key] = patch[key];
+    }
+  }
+  return out;
 }
 
 class MongoUserStore {
@@ -67,9 +83,27 @@ class MongoUserStore {
     return doc ? doc.toJSON() : null;
   }
 
+  async updateUser(id, patch) {
+    if (!id) return null;
+    const changes = pickMutable(patch);
+    const doc = await User.findByIdAndUpdate(id, { $set: changes }, { new: true, runValidators: true })
+      .exec()
+      .catch(() => null);
+    return doc ? doc.toJSON() : null;
+  }
+
   async listByRole(role) {
     const filter = role ? { role } : {};
     const docs = await User.find(filter).sort({ name: 1 }).exec();
+    return docs.map((d) => d.toJSON());
+  }
+
+  async listByMentor(mentorId) {
+    if (!mentorId) return [];
+    const docs = await User.find({ role: 'intern', mentorId })
+      .sort({ name: 1 })
+      .exec()
+      .catch(() => []);
     return docs.map((d) => d.toJSON());
   }
 
@@ -80,6 +114,7 @@ class MongoUserStore {
       passwordHash,
       role,
       department: String(department || 'Engineering').trim(),
+      mentorId: null,
     });
     return doc.toJSON();
   }
@@ -147,7 +182,7 @@ class FileUserStore {
     };
   }
 
-  async updatePassword(id, passwordHash) {
+  async mutate(id, apply) {
     if (!id) return null;
     const nextWrite = this.writeQueue.then(async () => {
       await this.ensureFile();
@@ -162,11 +197,7 @@ class FileUserStore {
       const idx = all.findIndex((u) => u.id === id);
       if (idx === -1) return null;
 
-      all[idx] = {
-        ...all[idx],
-        passwordHash,
-        updatedAt: new Date().toISOString(),
-      };
+      all[idx] = { ...apply(all[idx]), updatedAt: new Date().toISOString() };
       await fs.writeFile(this.filePath, JSON.stringify(all, null, 2) + '\n', 'utf8');
       return sanitizeUser(all[idx]);
     });
@@ -175,10 +206,28 @@ class FileUserStore {
     return nextWrite;
   }
 
+  async updatePassword(id, passwordHash) {
+    return this.mutate(id, (user) => ({ ...user, passwordHash }));
+  }
+
+  async updateUser(id, patch) {
+    const changes = pickMutable(patch);
+    return this.mutate(id, (user) => ({ ...user, ...changes }));
+  }
+
   async listByRole(role) {
     const all = await this.readAll();
     const filtered = role ? all.filter((u) => u.role === role) : all;
     return filtered
+      .map(sanitizeUser)
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }
+
+  async listByMentor(mentorId) {
+    if (!mentorId) return [];
+    const all = await this.readAll();
+    return all
+      .filter((u) => u.role === 'intern' && u.mentorId && String(u.mentorId) === String(mentorId))
       .map(sanitizeUser)
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }
@@ -193,6 +242,8 @@ class FileUserStore {
       passwordHash,
       role,
       department: String(department || 'Engineering').trim(),
+      mentorId: null,
+      disabled: false,
       createdAt: now,
       updatedAt: now,
     };
@@ -222,54 +273,62 @@ class FileUserStore {
   }
 }
 
-async function seedInitialUsersIfEmpty(userStore) {
-  const existingCount = await userStore.count();
-  if (existingCount > 0) {
-    return false;
+/**
+ * Securely provisions the single initial admin from environment variables.
+ *
+ * - No password is ever hardcoded; ADMIN_PASSWORD is read from the environment only.
+ * - Only the bcrypt hash is stored. The password is never logged or returned.
+ * - If an admin already exists, nothing is changed (an existing admin password is never
+ *   overwritten or reset by this function).
+ */
+async function provisionAdminFromEnv(userStore, env = process.env, logger = console) {
+  const email = String(env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = typeof env.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD : '';
+  const name = String(env.ADMIN_NAME || '').trim() || 'Administrator';
+
+  const admins = await userStore.listByRole('admin');
+  if (admins.length > 0) {
+    return { status: 'admin-exists' };
   }
 
-  const adminHash = await bcrypt.hash('Admin@123', 10);
-  const internHash = await bcrypt.hash('Intern@123', 10);
-
-  const initialUsers = [
-    {
-      name: 'Sarah Jenkins',
-      email: 'admin@company.com',
-      passwordHash: adminHash,
-      role: 'admin',
-      department: 'Engineering Management',
-    },
-    {
-      name: 'Aarav Patel',
-      email: 'aarav@company.com',
-      passwordHash: internHash,
-      role: 'intern',
-      department: 'Frontend',
-    },
-    {
-      name: 'Maya Lin',
-      email: 'maya@company.com',
-      passwordHash: internHash,
-      role: 'intern',
-      department: 'Backend',
-    },
-    {
-      name: 'Liam Chen',
-      email: 'liam@company.com',
-      passwordHash: internHash,
-      role: 'intern',
-      department: 'Platform',
-    },
-  ];
-
-  for (const user of initialUsers) {
-    await userStore.create(user);
+  if (!email || !password) {
+    logger.warn(
+      '[auth] No admin account exists and ADMIN_EMAIL / ADMIN_PASSWORD are not set. ' +
+        'Set them in the environment to provision the initial admin.'
+    );
+    return { status: 'not-configured' };
   }
-  return true;
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    logger.warn('[auth] ADMIN_EMAIL is not a valid email address; admin not provisioned.');
+    return { status: 'invalid-config' };
+  }
+  if (password.length < 8) {
+    logger.warn('[auth] ADMIN_PASSWORD must be at least 8 characters; admin not provisioned.');
+    return { status: 'invalid-config' };
+  }
+
+  const existing = await userStore.findByEmail(email);
+  if (existing) {
+    logger.warn('[auth] ADMIN_EMAIL belongs to an existing non-admin account; admin not provisioned.');
+    return { status: 'email-in-use' };
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  await userStore.create({
+    name,
+    email,
+    passwordHash,
+    role: 'admin',
+    department: 'Administration',
+  });
+  logger.log(`[auth] Initial admin account provisioned for ${email}.`);
+  return { status: 'created' };
 }
 
 module.exports = {
+  ROLES,
   MongoUserStore,
   FileUserStore,
-  seedInitialUsersIfEmpty,
+  provisionAdminFromEnv,
 };

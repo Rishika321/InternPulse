@@ -23,7 +23,8 @@ const inviteSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['intern'],
+      // 'admin' is deliberately not allowed: no invitation can ever create an Admin account.
+      enum: ['intern', 'mentor'],
       default: 'intern',
     },
     tokenHash: {

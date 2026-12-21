@@ -11,10 +11,44 @@ export function fetchInvites() {
   return apiRequest('/api/admin/invites');
 }
 
-export function createInvite({ email, name = '', department = 'Engineering', expiresInHours = 72 }) {
+export function createInvite({
+  email,
+  role = 'intern',
+  name = '',
+  department = 'Engineering',
+  expiresInHours = 72,
+}) {
   return apiRequest('/api/admin/invites', {
     method: 'POST',
-    body: JSON.stringify({ email, name, department, expiresInHours }),
+    body: JSON.stringify({ email, role, name, department, expiresInHours }),
+  });
+}
+
+export function fetchMentors() {
+  return apiRequest('/api/admin/mentors');
+}
+
+export function fetchInterns() {
+  return apiRequest('/api/admin/interns');
+}
+
+export function assignIntern(internId, mentorId) {
+  return apiRequest(`/api/admin/interns/${encodeURIComponent(internId)}/mentor`, {
+    method: 'PUT',
+    body: JSON.stringify({ mentorId }),
+  });
+}
+
+export function unassignIntern(internId) {
+  return apiRequest(`/api/admin/interns/${encodeURIComponent(internId)}/mentor`, {
+    method: 'DELETE',
+  });
+}
+
+export function setUserDisabled(userId, disabled) {
+  return apiRequest(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ disabled }),
   });
 }
 

@@ -7,6 +7,7 @@ const { createAuthRouter } = require('./routes/auth');
 const { createUpdatesRouter } = require('./routes/updates');
 const { createAdminRouter } = require('./routes/admin');
 const { createReportsRouter } = require('./routes/reports');
+const { createStatsRouter } = require('./routes/stats');
 
 function createApp(storesOrUpdateStore, maybeUserStore, maybeInviteStore) {
   const updateStore = storesOrUpdateStore?.updateStore || storesOrUpdateStore;
@@ -27,9 +28,10 @@ function createApp(storesOrUpdateStore, maybeUserStore, maybeInviteStore) {
   });
 
   app.use('/api/auth', createAuthRouter(userStore, inviteStore, authMiddleware));
-  app.use('/api/updates', createUpdatesRouter(updateStore, authMiddleware));
+  app.use('/api/updates', createUpdatesRouter(updateStore, userStore, authMiddleware));
   app.use('/api/admin', createAdminRouter({ updateStore, userStore, inviteStore }, authMiddleware));
-  app.use('/api/reports', createReportsRouter(updateStore, authMiddleware));
+  app.use('/api/reports', createReportsRouter(updateStore, userStore, authMiddleware));
+  app.use('/api/stats', createStatsRouter({ updateStore, userStore }, authMiddleware));
 
   const clientDistPath = path.resolve(__dirname, '../../client/dist');
   if (fs.existsSync(clientDistPath)) {

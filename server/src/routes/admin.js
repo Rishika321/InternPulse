@@ -1,34 +1,11 @@
 const express = require('express');
-const { getDateKey, VALID_STATUSES } = require('../storage/updateStore');
+const { computeStats, parseStatsQuery } = require('../stats');
+
+// Roles an invitation may create. 'admin' is intentionally absent.
+const INVITABLE_ROLES = ['intern', 'mentor'];
 
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
-
-function shiftDateKey(dateStr, deltaDays) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getUTCDate()).padStart(2, '0');
-  return `${yy}-${mm}-${dd}`;
-}
-
-function formatDayShort(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
-}
-
-function formatDayLabel(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return dt.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
 }
 
 function createAdminRouter({ updateStore, userStore, inviteStore }, { authenticate, authorize }) {
@@ -59,13 +36,25 @@ function createAdminRouter({ updateStore, userStore, inviteStore }, { authentica
         typeof req.body?.department === 'string' && req.body.department.trim()
           ? req.body.department.trim()
           : 'Engineering';
+      // The admin explicitly picks the invitation role. Omitted => 'intern' (backwards compatible).
+      // Anything outside the allow-list (including 'admin') is rejected.
+      const rawRole = req.body?.role;
+      const role =
+        rawRole === undefined || rawRole === null || rawRole === ''
+          ? 'intern'
+          : typeof rawRole === 'string'
+            ? rawRole.trim().toLowerCase()
+            : '';
       const rawHours = req.body?.expiresInHours;
       const expiresInHours =
         rawHours === undefined || rawHours === null || rawHours === '' ? 72 : Number(rawHours);
 
       const fields = {};
+      if (!INVITABLE_ROLES.includes(role)) {
+        fields.role = 'Role must be either "intern" or "mentor".';
+      }
       if (!email || !isValidEmail(email)) {
-        fields.email = 'Please enter a valid intern email address.';
+        fields.email = 'Please enter a valid email address.';
       }
       if (name.length > 80) {
         fields.name = 'Name must be 80 characters or less.';
@@ -94,7 +83,7 @@ function createAdminRouter({ updateStore, userStore, inviteStore }, { authentica
         email,
         name,
         department,
-        role: 'intern',
+        role,
         invitedBy: { id: req.user.id, name: req.user.name },
         expiresAt,
       });
@@ -132,105 +121,147 @@ function createAdminRouter({ updateStore, userStore, inviteStore }, { authentica
 
   router.get('/stats', async (req, res, next) => {
     try {
-      const tzOffset = Number(req.query.tzOffset) || 0;
-      const requestedDate =
-        typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
-          ? req.query.date
-          : getDateKey(new Date(), tzOffset);
-
+      const { tzOffset, requestedDate } = parseStatsQuery(req.query);
       const [{ updates }, interns] = await Promise.all([
         updateStore.list(),
         userStore.listByRole('intern'),
       ]);
-
-      const todayUpdates = updates.filter(
-        (u) => getDateKey(u.createdAt, tzOffset) === requestedDate
+      res.json(
+        computeStats({
+          updates,
+          interns,
+          tzOffset,
+          requestedDate,
+          storageMode: updateStore.mode,
+        })
       );
+    } catch (err) {
+      next(err);
+    }
+  });
 
-      const statusBreakdown = {
-        Completed: 0,
-        'In Progress': 0,
-        Blocked: 0,
-      };
-      const todayStatusBreakdown = {
-        Completed: 0,
-        'In Progress': 0,
-        Blocked: 0,
-      };
+  // ---- Mentor / intern management ----------------------------------------------------
 
-      for (const u of updates) {
-        const st = VALID_STATUSES.includes(u.status) ? u.status : 'In Progress';
-        statusBreakdown[st] += 1;
-      }
+  function toPublicUser(u) {
+    return {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      role: u.role,
+      department: u.department,
+      mentorId: u.mentorId || null,
+      disabled: Boolean(u.disabled),
+      createdAt: u.createdAt,
+    };
+  }
 
-      for (const u of todayUpdates) {
-        const st = VALID_STATUSES.includes(u.status) ? u.status : 'In Progress';
-        todayStatusBreakdown[st] += 1;
-      }
-
-      // Track per-intern submission stats and pending status for targetDate
-      const internSummaries = interns.map((intern) => {
-        const internNameLower = intern.name.toLowerCase();
-        const internUpdates = updates.filter(
-          (u) =>
-            (u.userId && u.userId === intern.id) ||
-            String(u.internName || '').toLowerCase() === internNameLower
-        );
-        const todaysForIntern = internUpdates.filter(
-          (u) => getDateKey(u.createdAt, tzOffset) === requestedDate
-        );
-
-        return {
-          id: intern.id,
-          name: intern.name,
-          email: intern.email,
-          department: intern.department || 'Engineering',
-          submittedToday: todaysForIntern.length > 0,
-          todayCount: todaysForIntern.length,
-          todayStatus: todaysForIntern[0]?.status || null,
-          totalUpdates: internUpdates.length,
-          lastSubmittedAt: internUpdates[0]?.createdAt || null,
-        };
-      });
-
-      const pendingInterns = internSummaries.filter((i) => !i.submittedToday);
-
-      // Build last 7 days activity (oldest -> requestedDate)
-      const weeklyDays = [];
-      for (let offset = -6; offset <= 0; offset += 1) {
-        const dayKey = shiftDateKey(requestedDate, offset);
-        const dayUpdates = updates.filter((u) => getDateKey(u.createdAt, tzOffset) === dayKey);
-        weeklyDays.push({
-          date: dayKey,
-          shortLabel: formatDayShort(dayKey),
-          label: formatDayLabel(dayKey),
-          total: dayUpdates.length,
-          completed: dayUpdates.filter((u) => u.status === 'Completed').length,
-          inProgress: dayUpdates.filter((u) => u.status === 'In Progress').length,
-          blocked: dayUpdates.filter((u) => u.status === 'Blocked').length,
-        });
-      }
-
-      const weeklySubmissions = weeklyDays.reduce((acc, d) => acc + d.total, 0);
-
+  router.get('/mentors', async (_req, res, next) => {
+    try {
+      const [mentors, interns] = await Promise.all([
+        userStore.listByRole('mentor'),
+        userStore.listByRole('intern'),
+      ]);
       res.json({
-        date: requestedDate,
-        totalInterns: interns.length,
-        dailySubmissions: todayUpdates.length,
-        submittedInternsToday: interns.length - pendingInterns.length,
-        pendingUpdates: pendingInterns.length,
-        weeklySubmissions,
-        totalUpdates: updates.length,
-        statusBreakdown,
-        todayStatusBreakdown,
-        weeklyActivity: weeklyDays,
-        pendingInterns,
-        interns: internSummaries,
-        recentUpdates: updates.slice(0, 8),
-        storageMode: updateStore.mode,
+        mentors: mentors.map((m) => ({
+          ...toPublicUser(m),
+          internCount: interns.filter((i) => i.mentorId === m.id).length,
+        })),
       });
     } catch (err) {
       next(err);
+    }
+  });
+
+  router.get('/interns', async (_req, res, next) => {
+    try {
+      const [mentors, interns] = await Promise.all([
+        userStore.listByRole('mentor'),
+        userStore.listByRole('intern'),
+      ]);
+      const mentorNames = new Map(mentors.map((m) => [m.id, m.name]));
+      res.json({
+        interns: interns.map((i) => ({
+          ...toPublicUser(i),
+          mentorName: i.mentorId ? mentorNames.get(i.mentorId) || null : null,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  async function loadIntern(req, res) {
+    const intern = await userStore.findById(req.params.id);
+    if (!intern || intern.role !== 'intern') {
+      res.status(404).json({ error: 'Intern not found.' });
+      return null;
+    }
+    return intern;
+  }
+
+  // Assign or reassign an intern to a mentor. An intern has at most one mentor, so this
+  // replaces any previous assignment.
+  router.put('/interns/:id/mentor', async (req, res, next) => {
+    try {
+      const intern = await loadIntern(req, res);
+      if (!intern) return null;
+
+      const mentorId = typeof req.body?.mentorId === 'string' ? req.body.mentorId.trim() : '';
+      if (!mentorId) {
+        return res.status(400).json({
+          error: 'mentorId is required. Use DELETE to unassign.',
+          fields: { mentorId: 'Choose a mentor.' },
+        });
+      }
+      const mentor = await userStore.findById(mentorId);
+      if (!mentor || mentor.role !== 'mentor') {
+        return res.status(400).json({
+          error: 'mentorId must reference an existing mentor account.',
+          fields: { mentorId: 'Selected user is not a mentor.' },
+        });
+      }
+      if (mentor.disabled) {
+        return res.status(400).json({
+          error: 'Cannot assign interns to a disabled mentor.',
+          fields: { mentorId: 'This mentor account is disabled.' },
+        });
+      }
+
+      const updated = await userStore.updateUser(intern.id, { mentorId: mentor.id });
+      return res.json({ intern: toPublicUser(updated), mentor: toPublicUser(mentor) });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.delete('/interns/:id/mentor', async (req, res, next) => {
+    try {
+      const intern = await loadIntern(req, res);
+      if (!intern) return null;
+      const updated = await userStore.updateUser(intern.id, { mentorId: null });
+      return res.json({ intern: toPublicUser(updated) });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Enable / disable a mentor or intern account. Admin accounts cannot be changed here.
+  router.patch('/users/:id', async (req, res, next) => {
+    try {
+      const target = await userStore.findById(req.params.id);
+      if (!target || !['mentor', 'intern'].includes(target.role)) {
+        return res.status(404).json({ error: 'User not found.' });
+      }
+      if (typeof req.body?.disabled !== 'boolean') {
+        return res.status(400).json({
+          error: 'disabled must be true or false.',
+          fields: { disabled: 'Provide true or false.' },
+        });
+      }
+      const updated = await userStore.updateUser(target.id, { disabled: req.body.disabled });
+      return res.json({ user: toPublicUser(updated) });
+    } catch (err) {
+      return next(err);
     }
   });
 

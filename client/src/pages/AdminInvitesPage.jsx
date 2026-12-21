@@ -17,6 +17,7 @@ import {
 import { createInvite, fetchInvites, revokeInvite } from '../api/admin';
 
 const INITIAL_FORM = {
+  role: 'intern',
   email: '',
   name: '',
   department: 'Engineering',
@@ -79,7 +80,7 @@ export default function AdminInvitesPage() {
 
     const errors = {};
     if (!form.email.trim()) {
-      errors.email = 'Intern email is required.';
+      errors.email = 'Email is required.';
     }
     const hours = Number(form.expiresInHours);
     if (!Number.isFinite(hours) || hours < 1 || hours > 720) {
@@ -94,6 +95,7 @@ export default function AdminInvitesPage() {
     setSubmitting(true);
     try {
       const data = await createInvite({
+        role: form.role,
         email: form.email.trim(),
         name: form.name.trim(),
         department: form.department.trim() || 'Engineering',
@@ -103,6 +105,7 @@ export default function AdminInvitesPage() {
       const fullUrl = `${window.location.origin}${data.invitePath}`;
       setCreatedLink({
         email: data.invite.email,
+        role: data.invite.role,
         url: fullUrl,
         expiresAt: data.invite.expiresAt,
       });
@@ -148,9 +151,9 @@ export default function AdminInvitesPage() {
       <div className="page-header split">
         <div>
           <span className="eyebrow">Invite-Only Onboarding</span>
-          <h1>Intern Invitations</h1>
+          <h1>User Invitations</h1>
           <p className="subtitle">
-            Generate single-use, expiring invitation links so only approved interns can register.
+            Generate single-use, expiring invitation links so only approved mentors and interns can register.
           </p>
         </div>
 
@@ -215,22 +218,35 @@ export default function AdminInvitesPage() {
           <div className="panel-header">
             <div>
               <h2>Send New Invitation</h2>
-              <p>Invited interns set their own password using the generated link.</p>
+              <p>Invited users set their own password. The role is fixed by the invitation you choose here.</p>
             </div>
           </div>
 
           <div className="filters-grid">
             <div className="field">
+              <label htmlFor="invite-role">
+                <UserPlus size={15} />
+                <span>Invite As</span>
+                <span className="required-mark">*</span>
+              </label>
+              <select id="invite-role" name="role" value={form.role} onChange={handleChange}>
+                <option value="intern">Intern</option>
+                <option value="mentor">Mentor</option>
+              </select>
+              {fieldErrors.role && <p className="field-error">{fieldErrors.role}</p>}
+            </div>
+
+            <div className="field">
               <label htmlFor="invite-email">
                 <Mail size={15} />
-                <span>Intern Email</span>
+                <span>Email</span>
                 <span className="required-mark">*</span>
               </label>
               <input
                 id="invite-email"
                 name="email"
                 type="email"
-                placeholder="intern@company.com"
+                placeholder="name@company.com"
                 value={form.email}
                 onChange={handleChange}
                 aria-invalid={Boolean(fieldErrors.email)}
@@ -317,7 +333,7 @@ export default function AdminInvitesPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Intern</th>
+                  <th>Invitee</th>
                   <th>Department</th>
                   <th>Status</th>
                   <th>Expires</th>
@@ -345,7 +361,9 @@ export default function AdminInvitesPage() {
                         <td>
                           <div className="table-user">
                             <strong>{inv.name || inv.email}</strong>
-                            <span>{inv.email}</span>
+                            <span>
+                              {inv.email} · {inv.role === 'mentor' ? 'Mentor' : 'Intern'}
+                            </span>
                           </div>
                         </td>
                         <td>{inv.department || 'Engineering'}</td>

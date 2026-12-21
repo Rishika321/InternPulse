@@ -1,5 +1,6 @@
 const express = require('express');
 const { getDateKey } = require('../storage/updateStore');
+const { getVisibleOwnerIds } = require('../access');
 
 function shiftDateKey(dateStr, deltaDays) {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -29,7 +30,7 @@ function formatUpdatesAsCsv(updates, tzOffset = 0) {
     'Did Today',
     'Plan Tomorrow',
     'Blockers',
-    'Admin Feedback',
+    'Feedback',
   ];
 
   const rows = updates.map((u) => {
@@ -53,7 +54,7 @@ function formatUpdatesAsCsv(updates, tzOffset = 0) {
   return `\uFEFF${headers.map(escapeCsvCell).join(',')}\r\n${rows.join('\r\n')}\r\n`;
 }
 
-function createReportsRouter(updateStore, { authenticate }) {
+function createReportsRouter(updateStore, userStore, { authenticate }) {
   const router = express.Router();
 
   router.use(authenticate);
@@ -69,10 +70,15 @@ function createReportsRouter(updateStore, { authenticate }) {
           ? req.query.date
           : getDateKey(new Date(), tzOffset);
 
+      // Scope is decided by role (admin: all, mentor: assigned interns, intern: self).
+      // It is applied inside the store query, before any client-supplied filters.
+      const userIds = await getVisibleOwnerIds(req.user, userStore);
+
       const listParams = {
         name,
         status,
         tzOffset,
+        userIds,
       };
 
       if (range === 'daily') {
@@ -83,18 +89,7 @@ function createReportsRouter(updateStore, { authenticate }) {
       }
 
       const result = await updateStore.list(listParams);
-      let updates = result.updates;
-
-      // Role-based access: non-admin users can only export their own updates
-      if (req.user.role !== 'admin') {
-        const userId = req.user.id;
-        const userNameLower = req.user.name.toLowerCase();
-        updates = updates.filter(
-          (item) =>
-            (item.userId && item.userId === userId) ||
-            String(item.internName || '').toLowerCase() === userNameLower
-        );
-      }
+      const updates = result.updates;
 
       const csv = formatUpdatesAsCsv(updates, tzOffset);
       const filename =
