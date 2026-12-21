@@ -67,7 +67,8 @@ function getTodayInputValue() {
 }
 
 export default function UpdatesListPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isMentor } = useAuth();
+  const canComment = isAdmin || isMentor;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const activeName = searchParams.get('name') || '';
@@ -252,10 +253,12 @@ export default function UpdatesListPage() {
             <span>Refresh</span>
           </button>
 
-          <Link to={isAdmin ? '/submit' : '/'} className="btn btn-primary">
-            <Plus size={16} />
-            <span>New Update</span>
-          </Link>
+          {!isAdmin && !isMentor && (
+            <Link to="/" className="btn btn-primary">
+              <Plus size={16} />
+              <span>New Update</span>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -394,11 +397,21 @@ export default function UpdatesListPage() {
           ) : (
             <>
               <h2>No daily updates yet</h2>
-              <p>Be the first intern to log what you worked on today.</p>
-              <Link to={isAdmin ? '/submit' : '/'} className="btn btn-primary">
-                <Plus size={16} />
-                <span>Submit first update</span>
-              </Link>
+              {isAdmin || isMentor ? (
+                <p>
+                  {isMentor
+                    ? 'Updates from interns assigned to you will appear here.'
+                    : 'Updates will appear here once interns start submitting.'}
+                </p>
+              ) : (
+                <>
+                  <p>Log what you worked on today to see it here.</p>
+                  <Link to="/" className="btn btn-primary">
+                    <Plus size={16} />
+                    <span>Submit first update</span>
+                  </Link>
+                </>
+              )}
             </>
           )}
         </div>
@@ -536,11 +549,11 @@ export default function UpdatesListPage() {
                   </div>
                 </div>
 
-                {(comments.length > 0 || isAdmin) && (
+                {(comments.length > 0 || canComment) && (
                   <div className="feedback-section">
                     <div className="feedback-heading">
                       <MessageSquare size={14} />
-                      <span>Admin Feedback ({comments.length})</span>
+                      <span>Feedback ({comments.length})</span>
                     </div>
 
                     {comments.length > 0 && (
@@ -551,7 +564,7 @@ export default function UpdatesListPage() {
                             <li key={c.id} className="comment-item">
                               <div className="comment-meta">
                                 <strong>{c.authorName}</strong>
-                                <span className="role-tag">Admin</span>
+                                <span className="role-tag">{c.authorRole === 'mentor' ? 'Mentor' : 'Admin'}</span>
                                 {cTime && <span className="comment-time">{cTime.relative}</span>}
                               </div>
                               <p>{c.text}</p>
@@ -561,7 +574,7 @@ export default function UpdatesListPage() {
                       </ul>
                     )}
 
-                    {isAdmin && (
+                    {canComment && (
                       <form
                         className="feedback-form"
                         onSubmit={(e) => handleFeedbackSubmit(e, item.id)}
@@ -570,7 +583,7 @@ export default function UpdatesListPage() {
                           type="text"
                           maxLength={1000}
                           aria-label={`Add feedback for ${item.internName}`}
-                          placeholder="Add manager feedback or review comment..."
+                          placeholder="Add feedback or a review comment..."
                           value={commentDrafts[item.id] || ''}
                           onChange={(e) => {
                             const val = e.target.value;

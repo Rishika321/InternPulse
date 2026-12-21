@@ -1,11 +1,10 @@
 import { apiRequest } from './client';
 
-export function fetchUpdates({ name = '', date = '', status = '', mine = false } = {}) {
+export function fetchUpdates({ name = '', date = '', status = '' } = {}) {
   const params = new URLSearchParams();
   if (name.trim()) params.set('name', name.trim());
   if (date.trim()) params.set('date', date.trim());
   if (status.trim()) params.set('status', status.trim());
-  if (mine) params.set('mine', 'true');
   params.set('tzOffset', String(new Date().getTimezoneOffset()));
 
   const query = params.toString();
@@ -23,5 +22,18 @@ export function addUpdateFeedback(updateId, text) {
   return apiRequest(`/api/updates/${encodeURIComponent(updateId)}/feedback`, {
     method: 'POST',
     body: JSON.stringify({ text }),
+  });
+}
+
+export function editUpdate(updateId, changes) {
+  return apiRequest(`/api/updates/${encodeURIComponent(updateId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(changes),
+  });
+}
+
+export function deleteUpdate(updateId) {
+  return apiRequest(`/api/updates/${encodeURIComponent(updateId)}`, {
+    method: 'DELETE',
   });
 }

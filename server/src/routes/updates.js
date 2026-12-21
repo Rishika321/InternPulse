@@ -1,5 +1,10 @@
 const express = require('express');
 const { VALID_STATUSES } = require('../storage/updateStore');
+const {
+  getVisibleOwnerIds,
+  canViewUpdate,
+  canModifyUpdate,
+} = require('../access');
 
 const LIMITS = {
   internName: 80,
@@ -52,10 +57,18 @@ function validatePayload(body, fallbackName = '') {
   };
 }
 
-function createUpdatesRouter(store, { authenticate, authorize }) {
+function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
   const router = express.Router();
 
   router.use(authenticate);
+
+  // Loads an update and returns it only if the caller may view it; otherwise null.
+  // Out-of-scope and non-existent records are indistinguishable (both -> 404).
+  async function loadVisibleUpdate(req) {
+    const update = await store.findById(req.params.id);
+    if (!update) return null;
+    return (await canViewUpdate(req.user, update, userStore)) ? update : null;
+  }
 
   router.get('/', async (req, res, next) => {
     try {
@@ -63,23 +76,14 @@ function createUpdatesRouter(store, { authenticate, authorize }) {
       const date = typeof req.query.date === 'string' ? req.query.date : '';
       const status = typeof req.query.status === 'string' ? req.query.status : '';
       const tzOffset = Number(req.query.tzOffset) || 0;
-      const mine = req.query.mine === 'true';
 
-      const result = await store.list({ name, date, status, tzOffset });
-      let updates = result.updates;
-
-      if (mine) {
-        const userId = req.user.id;
-        const userNameLower = req.user.name.toLowerCase();
-        updates = updates.filter(
-          (item) =>
-            (item.userId && item.userId === userId) ||
-            String(item.internName || '').toLowerCase() === userNameLower
-        );
-      }
+      // Visibility is decided by the authenticated user's role only. Query parameters
+      // (name, mine, userId, internId, ...) can narrow results but never widen them.
+      const userIds = await getVisibleOwnerIds(req.user, userStore);
+      const result = await store.list({ name, date, status, tzOffset, userIds });
 
       res.json({
-        updates,
+        updates: result.updates,
         names: result.names,
         storageMode: store.mode,
       });
@@ -88,9 +92,26 @@ function createUpdatesRouter(store, { authenticate, authorize }) {
     }
   });
 
-  router.post('/', async (req, res, next) => {
+  router.get('/:id', async (req, res, next) => {
     try {
-      const { isValid, errors, data } = validatePayload(req.body, req.user?.name);
+      const update = await loadVisibleUpdate(req);
+      if (!update) {
+        return res.status(404).json({ error: 'Update not found.' });
+      }
+      return res.json({ update });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/', authorize('intern'), async (req, res, next) => {
+    try {
+      // Owner and display name always come from the authenticated user's database record.
+      // Any client-supplied userId / internName is ignored.
+      const { isValid, errors, data } = validatePayload(
+        { ...req.body, internName: '' },
+        req.user.name
+      );
       if (!isValid) {
         return res.status(400).json({
           error: 'Please check the highlighted fields.',
@@ -100,13 +121,82 @@ function createUpdatesRouter(store, { authenticate, authorize }) {
 
       const created = await store.create({
         ...data,
-        userId: req.user?.id || '',
+        internName: req.user.name,
+        userId: req.user.id,
       });
 
       return res.status(201).json({
         update: created,
         storageMode: store.mode,
       });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  async function handleEdit(req, res, next, { partial }) {
+    try {
+      const existing = await loadVisibleUpdate(req);
+      if (!existing) {
+        return res.status(404).json({ error: 'Update not found.' });
+      }
+      if (!canModifyUpdate(req.user, existing)) {
+        return res.status(403).json({ error: 'You do not have permission to modify this update.' });
+      }
+
+      const base = partial
+        ? {
+            didToday: existing.didToday,
+            planTomorrow: existing.planTomorrow,
+            blockers: existing.blockers,
+            status: existing.status,
+          }
+        : {};
+      // Ownership fields (userId / internName) from the client are never read.
+      const candidate = {
+        ...base,
+        ...Object.fromEntries(
+          ['didToday', 'planTomorrow', 'blockers', 'status']
+            .filter((k) => req.body && Object.prototype.hasOwnProperty.call(req.body, k))
+            .map((k) => [k, req.body[k]])
+        ),
+        internName: '',
+      };
+
+      const { isValid, errors, data } = validatePayload(candidate, existing.internName || 'Intern');
+      if (!isValid) {
+        return res.status(400).json({
+          error: 'Please check the highlighted fields.',
+          fields: errors,
+        });
+      }
+
+      const updated = await store.update(existing.id, {
+        didToday: data.didToday,
+        planTomorrow: data.planTomorrow,
+        blockers: data.blockers,
+        status: data.status,
+      });
+      return res.json({ update: updated });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  router.put('/:id', (req, res, next) => handleEdit(req, res, next, { partial: false }));
+  router.patch('/:id', (req, res, next) => handleEdit(req, res, next, { partial: true }));
+
+  router.delete('/:id', async (req, res, next) => {
+    try {
+      const existing = await loadVisibleUpdate(req);
+      if (!existing) {
+        return res.status(404).json({ error: 'Update not found.' });
+      }
+      if (!canModifyUpdate(req.user, existing)) {
+        return res.status(403).json({ error: 'You do not have permission to delete this update.' });
+      }
+      await store.remove(existing.id);
+      return res.json({ ok: true });
     } catch (err) {
       return next(err);
     }
@@ -128,6 +218,12 @@ function createUpdatesRouter(store, { authenticate, authorize }) {
         });
       }
 
+      // Mentors may only comment on updates from their own assigned interns.
+      const visible = await loadVisibleUpdate(req);
+      if (!visible) {
+        return res.status(404).json({ error: 'Update not found.' });
+      }
+
       const updated = await store.addFeedback(req.params.id, {
         text,
         authorId: req.user.id,
@@ -145,8 +241,8 @@ function createUpdatesRouter(store, { authenticate, authorize }) {
     }
   }
 
-  router.post('/:id/feedback', authorize('admin'), handleFeedback);
-  router.patch('/:id/feedback', authorize('admin'), handleFeedback);
+  router.post('/:id/feedback', authorize('admin', 'mentor'), handleFeedback);
+  router.patch('/:id/feedback', authorize('admin', 'mentor'), handleFeedback);
 
   return router;
 }

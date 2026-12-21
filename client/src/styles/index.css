@@ -1765,3 +1765,20 @@ select {
   background: var(--danger-bg);
   color: var(--danger);
 }
+
+/* Admin: mentor assignment dropdown */
+.assign-select {
+  min-width: 180px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.88rem;
+}
+
+.assign-select:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(67, 56, 202, 0.14);
+}

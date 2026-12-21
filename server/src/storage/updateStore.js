@@ -3,7 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Update = require('../models/Update');
-const { MongoUserStore, FileUserStore, seedInitialUsersIfEmpty } = require('./userStore');
+const { MongoUserStore, FileUserStore, provisionAdminFromEnv } = require('./userStore');
 const { MongoInviteStore, FileInviteStore } = require('./inviteStore');
 
 const VALID_STATUSES = Update.UPDATE_STATUSES || ['Completed', 'In Progress', 'Blocked'];
@@ -92,6 +92,19 @@ function getDateKey(dateInput, tzOffsetMinutes = 0) {
   return `${y}-${m}-${d}`;
 }
 
+// Only these fields may be changed through update(); ownership (userId) is never editable.
+const EDITABLE_UPDATE_FIELDS = ['didToday', 'planTomorrow', 'blockers', 'status'];
+
+function pickUpdateFields(patch) {
+  const out = {};
+  for (const key of EDITABLE_UPDATE_FIELDS) {
+    if (patch && Object.prototype.hasOwnProperty.call(patch, key)) {
+      out[key] = patch[key];
+    }
+  }
+  return out;
+}
+
 class MongoUpdateStore {
   constructor() {
     this.mode = 'mongodb';
@@ -110,8 +123,28 @@ class MongoUpdateStore {
     return normalizeUpdateRecord(doc);
   }
 
-  async list({ name = '', date = '', status = '', fromDate = '', toDate = '', tzOffset = 0 } = {}) {
+  /**
+   * `userIds` scopes results to updates owned by those users:
+   *   - null / undefined: no scoping (callers must only do this for admins)
+   *   - array: only updates whose userId is in the array (empty array => nothing)
+   * Legacy updates with no userId never match an array scope.
+   */
+  async list({
+    name = '',
+    date = '',
+    status = '',
+    fromDate = '',
+    toDate = '',
+    tzOffset = 0,
+    userIds = null,
+  } = {}) {
     const conditions = [];
+    const scopeConditions = [];
+    if (Array.isArray(userIds)) {
+      const ids = userIds.map(String).filter(Boolean);
+      scopeConditions.push({ userId: { $in: ids } });
+      conditions.push({ userId: { $in: ids } });
+    }
     const trimmedName = String(name || '').trim();
     if (trimmedName) {
       conditions.push({ internName: { $regex: escapeRegex(trimmedName), $options: 'i' } });
@@ -162,13 +195,32 @@ class MongoUpdateStore {
 
     const [docs, rawNames] = await Promise.all([
       Update.find(query).sort({ createdAt: -1, _id: -1 }).exec(),
-      Update.distinct('internName').exec(),
+      Update.distinct('internName', scopeConditions.length ? { $and: scopeConditions } : {}).exec(),
     ]);
 
     return {
       updates: docs.map(normalizeUpdateRecord),
       names: normalizeNameList(rawNames),
     };
+  }
+
+  async findById(id) {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    const doc = await Update.findById(id).exec();
+    return doc ? normalizeUpdateRecord(doc) : null;
+  }
+
+  async update(id, patch) {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    const changes = pickUpdateFields(patch);
+    const doc = await Update.findByIdAndUpdate(id, { $set: changes }, { new: true, runValidators: true }).exec();
+    return doc ? normalizeUpdateRecord(doc) : null;
+  }
+
+  async remove(id) {
+    if (!mongoose.Types.ObjectId.isValid(id)) return false;
+    const doc = await Update.findByIdAndDelete(id).exec();
+    return Boolean(doc);
   }
 
   async addFeedback(updateId, { text, authorId = '', authorName, authorRole = 'admin' }) {
@@ -248,9 +300,21 @@ class FileUpdateStore {
     return nextWrite;
   }
 
-  async list({ name = '', date = '', status = '', fromDate = '', toDate = '', tzOffset = 0 } = {}) {
+  async list({
+    name = '',
+    date = '',
+    status = '',
+    fromDate = '',
+    toDate = '',
+    tzOffset = 0,
+    userIds = null,
+  } = {}) {
     await this.writeQueue;
-    const all = (await this.readAllRaw()).map(normalizeUpdateRecord);
+    let all = (await this.readAllRaw()).map(normalizeUpdateRecord);
+    if (Array.isArray(userIds)) {
+      const allowed = new Set(userIds.map(String).filter(Boolean));
+      all = all.filter((item) => item.userId && allowed.has(item.userId));
+    }
     const sorted = [...all].sort((a, b) => {
       const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       if (diff !== 0) return diff;
@@ -290,6 +354,39 @@ class FileUpdateStore {
     return { updates, names };
   }
 
+  async findById(id) {
+    await this.writeQueue;
+    const all = await this.readAllRaw();
+    const found = all.find((item) => item.id === id);
+    return found ? normalizeUpdateRecord(found) : null;
+  }
+
+  async update(id, patch) {
+    const changes = pickUpdateFields(patch);
+    const nextWrite = this.writeQueue.then(async () => {
+      const all = await this.readAllRaw();
+      const idx = all.findIndex((item) => item.id === id);
+      if (idx === -1) return null;
+      all[idx] = { ...all[idx], ...changes, updatedAt: new Date().toISOString() };
+      await fs.writeFile(this.filePath, JSON.stringify(all, null, 2) + '\n', 'utf8');
+      return normalizeUpdateRecord(all[idx]);
+    });
+    this.writeQueue = nextWrite.catch(() => {});
+    return nextWrite;
+  }
+
+  async remove(id) {
+    const nextWrite = this.writeQueue.then(async () => {
+      const all = await this.readAllRaw();
+      const next = all.filter((item) => item.id !== id);
+      if (next.length === all.length) return false;
+      await fs.writeFile(this.filePath, JSON.stringify(next, null, 2) + '\n', 'utf8');
+      return true;
+    });
+    this.writeQueue = nextWrite.catch(() => {});
+    return nextWrite;
+  }
+
   async addFeedback(updateId, { text, authorId = '', authorName, authorRole = 'admin' }) {
     const nextWrite = this.writeQueue.then(async () => {
       const all = await this.readAllRaw();
@@ -327,7 +424,7 @@ async function createStores({
   dataFilePath = path.resolve(__dirname, '../../data/updates.json'),
   usersFilePath = path.resolve(__dirname, '../../data/users.json'),
   invitesFilePath = path.resolve(__dirname, '../../data/invites.json'),
-  seedUsers = true,
+  provisionAdmin = true,
 } = {}) {
   let updateStore;
   let userStore;
@@ -358,15 +455,16 @@ async function createStores({
     }
   }
 
-  if (seedUsers) {
-    await seedInitialUsersIfEmpty(userStore);
+  if (provisionAdmin) {
+    // Initial admin comes from ADMIN_EMAIL / ADMIN_PASSWORD env vars only. Never overwrites an existing admin.
+    await provisionAdminFromEnv(userStore);
   }
 
   return { updateStore, userStore, inviteStore };
 }
 
 async function createStore(options = {}) {
-  const { updateStore } = await createStores({ ...options, seedUsers: false });
+  const { updateStore } = await createStores({ ...options, provisionAdmin: false });
   return updateStore;
 }
 

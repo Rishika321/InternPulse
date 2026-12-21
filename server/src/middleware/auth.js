@@ -1,7 +1,18 @@
 const jwt = require('jsonwebtoken');
 
+const DEV_FALLBACK_SECRET = 'internpulse-dev-secret-change-in-prod';
+
 function getJwtSecret() {
-  return process.env.JWT_SECRET || 'internpulse-dev-secret-change-in-prod';
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET must be set in production.');
+  }
+  return DEV_FALLBACK_SECRET;
+}
+
+/** Call at startup so a misconfigured production deploy fails fast instead of signing weak tokens. */
+function assertJwtSecretConfigured() {
+  getJwtSecret();
 }
 
 function signToken(user) {
@@ -31,6 +42,9 @@ function createAuthMiddleware(userStore) {
       if (!user) {
         return res.status(401).json({ error: 'Session is no longer valid. Please log in again.' });
       }
+      if (user.disabled) {
+        return res.status(401).json({ error: 'This account has been disabled.' });
+      }
       req.user = user;
       return next();
     } catch {
@@ -56,6 +70,7 @@ function createAuthMiddleware(userStore) {
 }
 
 module.exports = {
+  assertJwtSecretConfigured,
   signToken,
   createAuthMiddleware,
 };

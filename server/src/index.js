@@ -1,10 +1,12 @@
 require('dotenv').config();
 const { createStores } = require('./storage/updateStore');
 const { createApp } = require('./app');
+const { assertJwtSecretConfigured } = require('./middleware/auth');
 
 const PORT = Number(process.env.PORT) || 5000;
 
 async function main() {
+  assertJwtSecretConfigured();
   const stores = await createStores();
   const app = createApp(stores);
 

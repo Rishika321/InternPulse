@@ -10,7 +10,7 @@ A full-stack MERN application that helps companies track interns' daily progress
   
 ## ✨ Features
 
-- **Authentication & Authorization:** Secure JWT-based login, bcrypt password hashing, intern registration, and role-based access for Interns and Admins.
+- **Authentication & Authorization:** Secure JWT-based login, bcrypt password hashing, intern registration, and role-based access for Admin, Mentor, and Intern roles.
 - **Intern Dashboard:** Submit daily updates, track work status, share blockers, and plan tasks for the next day.
 - **Admin Dashboard:** Monitor intern activity, daily submissions, pending updates, and weekly progress.
 - **Updates Management:** View updates in newest-first order, filter by intern name, date, and status.
@@ -64,7 +64,16 @@ MONGODB_URI=your_mongodb_connection_string
 JWT_SECRET=your_secret_key
 JWT_EXPIRES_IN=7d
 STORAGE_MODE=mongodb
+
+# Initial admin (only used when no admin exists; never overwrites an existing admin)
+ADMIN_EMAIL=your_admin_email
+ADMIN_PASSWORD=choose_a_strong_password
+ADMIN_NAME=Your Name
 ```
+
+There are no built-in or default accounts. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` once to create the
+first admin (stored only as a bcrypt hash), then remove `ADMIN_PASSWORD` from the environment if you wish.
+In production (Render), set all variables under **Environment**; `JWT_SECRET` is required.
 
 **4. Start the application**
 
@@ -100,3 +109,16 @@ npm run build
 ---
 
 **Developed as a MERN stack project to simplify intern progress tracking and team reporting.**
+
+## 👥 Roles
+
+| Role | Can do |
+|---|---|
+| **Admin** | Invite mentors and interns, assign/reassign/unassign interns, enable/disable accounts, view all updates, stats, and exports. |
+| **Mentor** | View updates, progress, stats, and exports for **assigned interns only**, and leave feedback on them. Cannot invite or assign. |
+| **Intern** | Submit, edit, and delete **own** updates; view own progress and exports. Cannot see other interns' data or change their mentor. |
+
+Invitations are created by the admin only (Intern or Mentor). The role comes from the validated invitation,
+never from the registration form, and no invitation can create an admin. Update ownership always comes from
+the authenticated user; legacy updates without an owner are visible to admins only
+(`node server/scripts/link-legacy-updates.js` can safely link them, dry-run by default).

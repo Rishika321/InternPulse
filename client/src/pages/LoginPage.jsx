@@ -10,9 +10,11 @@ import {
   Sparkles,
   User,
   UserCheck,
+  Users,
 } from 'lucide-react';
 import { validateInviteToken } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
+import { homePathForRole } from '../utils/roles';
 
 export default function LoginPage() {
   const { login, register, isAuthenticated, user } = useAuth();
@@ -20,12 +22,13 @@ export default function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const inviteToken = (searchParams.get('invite') || '').trim();
 
-  const [portal, setPortal] = useState('intern'); // 'intern' | 'admin'
+  const [portal, setPortal] = useState('intern'); // 'intern' | 'mentor' | 'admin'
   const [inviteState, setInviteState] = useState({
     loading: Boolean(inviteToken),
     valid: false,
     error: '',
     expiresAt: '',
+    role: 'intern',
   });
   const [form, setForm] = useState({
     name: '',
@@ -39,14 +42,14 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (isAuthenticated && user) {
-      navigate(user.role === 'admin' ? '/admin' : '/', { replace: true });
+      navigate(homePathForRole(user.role), { replace: true });
     }
   }, [isAuthenticated, user, navigate]);
 
   useEffect(() => {
     let active = true;
     if (!inviteToken) {
-      setInviteState({ loading: false, valid: false, error: '', expiresAt: '' });
+      setInviteState({ loading: false, valid: false, error: '', expiresAt: '', role: 'intern' });
       return () => {
         active = false;
       };
@@ -55,12 +58,13 @@ export default function LoginPage() {
     setPortal('intern');
     setError('');
     setFieldErrors({});
-    setInviteState({ loading: true, valid: false, error: '', expiresAt: '' });
+    setInviteState({ loading: true, valid: false, error: '', expiresAt: '', role: 'intern' });
 
     validateInviteToken(inviteToken)
       .then((data) => {
         if (!active) return;
         const inv = data.invite;
+        setPortal(inv.role === 'mentor' ? 'mentor' : 'intern');
         setForm((prev) => ({
           ...prev,
           email: inv.email || '',
@@ -73,6 +77,7 @@ export default function LoginPage() {
           valid: true,
           error: '',
           expiresAt: inv.expiresAt || '',
+          role: inv.role === 'mentor' ? 'mentor' : 'intern',
         });
       })
       .catch((err) => {
@@ -82,6 +87,7 @@ export default function LoginPage() {
           valid: false,
           error: err.message || 'This invitation link is invalid or has expired.',
           expiresAt: '',
+          role: 'intern',
         });
       });
 
@@ -152,14 +158,14 @@ export default function LoginPage() {
           password: form.password,
           department: form.department.trim() || 'Engineering',
         });
-        navigate(createdUser.role === 'admin' ? '/admin' : '/', { replace: true });
+        navigate(homePathForRole(createdUser.role), { replace: true });
       } else {
         const loggedInUser = await login({
           email: form.email.trim(),
           password: form.password,
           portalRole: portal,
         });
-        navigate(loggedInUser.role === 'admin' ? '/admin' : '/', { replace: true });
+        navigate(homePathForRole(loggedInUser.role), { replace: true });
       }
     } catch (err) {
       if (err.fields && Object.keys(err.fields).length > 0) {
@@ -173,6 +179,7 @@ export default function LoginPage() {
 
   const isInviteFlow = Boolean(inviteToken);
   const showInviteRegistrationForm = isInviteFlow && inviteState.valid;
+  const inviteRoleLabel = inviteState.role === 'mentor' ? 'Mentor' : 'Intern';
 
   return (
     <div className="auth-page">
@@ -210,6 +217,16 @@ export default function LoginPage() {
             <button
               type="button"
               role="tab"
+              aria-selected={portal === 'mentor'}
+              className={`portal-tab ${portal === 'mentor' ? 'active' : ''}`}
+              onClick={() => switchPortal('mentor')}
+            >
+              <Users size={16} />
+              <span>Mentor Login</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={portal === 'admin'}
               className={`portal-tab ${portal === 'admin' ? 'active' : ''}`}
               onClick={() => switchPortal('admin')}
@@ -224,15 +241,19 @@ export default function LoginPage() {
               {portal === 'admin'
                 ? 'Admin & Manager Sign In'
                 : showInviteRegistrationForm
-                ? 'Accept Intern Invitation'
+                ? `Accept ${inviteRoleLabel} Invitation`
+                : portal === 'mentor'
+                ? 'Mentor Sign In'
                 : 'Intern Sign In'}
             </h2>
             <p>
               {portal === 'admin'
                 ? 'Access analytics, pending submissions, feedback tools, and CSV reports.'
                 : showInviteRegistrationForm
-                ? 'Set your password to activate your invited intern account.'
-                : 'Log your daily standup update and view team progress.'}
+                ? `Set your password to activate your invited ${inviteRoleLabel.toLowerCase()} account.`
+                : portal === 'mentor'
+                ? 'Review updates and progress for the interns assigned to you.'
+                : 'Log your daily standup update and view your own progress.'}
             </p>
           </div>
 
@@ -316,7 +337,7 @@ export default function LoginPage() {
                     id="auth-email"
                     name="email"
                     type="email"
-                    placeholder={portal === 'admin' ? 'admin@company.com' : 'you@company.com'}
+                    placeholder="you@company.com"
                     value={form.email}
                     onChange={handleChange}
                     readOnly={showInviteRegistrationForm}
@@ -354,14 +375,16 @@ export default function LoginPage() {
                       : portal === 'admin'
                       ? 'Sign in to Admin Portal'
                       : showInviteRegistrationForm
-                      ? 'Activate Intern Account'
+                      ? `Activate ${inviteRoleLabel} Account`
+                      : portal === 'mentor'
+                      ? 'Sign in as Mentor'
                       : 'Sign in as Intern'}
                   </span>
                   <ArrowRight size={16} />
                 </button>
               </form>
 
-              {portal === 'intern' && (
+              {portal !== 'admin' && (
                 <div className="auth-switch">
                   {showInviteRegistrationForm ? (
                     <p>

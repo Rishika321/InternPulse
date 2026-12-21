@@ -12,9 +12,11 @@ import {
   Sparkles,
   UserCheck,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { ROLE_LABELS } from '../utils/roles';
 
 function getInitials(name) {
   const parts = String(name || '')
@@ -31,20 +33,31 @@ export default function SidebarLayout() {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const navItems = isAdmin
-    ? [
-        { to: '/admin', label: 'Admin Dashboard', icon: LayoutDashboard, end: true },
-        { to: '/admin/invites', label: 'Invite Interns', icon: UserPlus },
-        { to: '/updates', label: 'All Updates', icon: ListFilter },
-        { to: '/reports', label: 'CSV Reports', icon: FileSpreadsheet },
-        { to: '/submit', label: 'Submit Update', icon: ClipboardEdit },
-        { to: '/admin/change-password', label: 'Change Password', icon: KeyRound },
-      ]
-    : [
-        { to: '/', label: 'Submit Update', icon: ClipboardEdit, end: true },
-        { to: '/updates', label: 'All Updates', icon: ListFilter },
-        { to: '/reports', label: 'My CSV Reports', icon: FileSpreadsheet },
-      ];
+  const role = user?.role;
+  const roleLabel = ROLE_LABELS[role] || 'Intern';
+
+  const navItems =
+    role === 'admin'
+      ? [
+          { to: '/admin', label: 'Admin Dashboard', icon: LayoutDashboard, end: true },
+          { to: '/admin/people', label: 'Mentors & Interns', icon: Users },
+          { to: '/admin/invites', label: 'Invite Users', icon: UserPlus },
+          { to: '/updates', label: 'All Updates', icon: ListFilter },
+          { to: '/reports', label: 'CSV Reports', icon: FileSpreadsheet },
+          { to: '/admin/change-password', label: 'Change Password', icon: KeyRound },
+        ]
+      : role === 'mentor'
+        ? [
+            { to: '/mentor', label: 'Mentor Dashboard', icon: LayoutDashboard, end: true },
+            { to: '/updates', label: 'Intern Updates', icon: ListFilter },
+            { to: '/reports', label: 'CSV Reports', icon: FileSpreadsheet },
+          ]
+        : [
+            { to: '/', label: 'Submit Update', icon: ClipboardEdit, end: true },
+            { to: '/progress', label: 'My Progress', icon: LayoutDashboard },
+            { to: '/updates', label: 'My Updates', icon: ListFilter },
+            { to: '/reports', label: 'My CSV Reports', icon: FileSpreadsheet },
+          ];
 
   function handleLogout() {
     logout();
@@ -84,7 +97,7 @@ export default function SidebarLayout() {
 
         <div className="sidebar-role-pill">
           {isAdmin ? <ShieldCheck size={14} /> : <UserCheck size={14} />}
-          <span>{isAdmin ? 'Admin Portal' : 'Intern Workspace'}</span>
+          <span>{`${roleLabel} ${isAdmin ? 'Portal' : 'Workspace'}`}</span>
         </div>
 
         <nav className="sidebar-nav">
@@ -111,7 +124,7 @@ export default function SidebarLayout() {
             <div className="user-meta">
               <strong>{user?.name}</strong>
               <span>
-                {user?.role === 'admin' ? 'Admin' : 'Intern'} · {user?.department || 'Engineering'}
+                {roleLabel} · {user?.department || 'Engineering'}
               </span>
             </div>
           </div>
@@ -133,7 +146,7 @@ export default function SidebarLayout() {
             <Menu size={20} />
           </button>
           <span className="mobile-brand">InternPulse</span>
-          <span className="role-chip">{isAdmin ? 'Admin' : 'Intern'}</span>
+          <span className="role-chip">{roleLabel}</span>
         </header>
 
         <main className="main-content">

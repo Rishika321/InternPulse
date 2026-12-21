@@ -57,6 +57,7 @@ export function AuthProvider({ children }) {
     loading,
     isAuthenticated: Boolean(user),
     isAdmin: user?.role === 'admin',
+    isMentor: user?.role === 'mentor',
     isIntern: user?.role === 'intern',
     login,
     register,

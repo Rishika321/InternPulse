@@ -2,6 +2,11 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { signToken } = require('../middleware/auth');
 
+const PORTAL_ROLES = ['intern', 'mentor', 'admin'];
+const ROLE_LABELS = { intern: 'Intern', mentor: 'Mentor', admin: 'Admin' };
+// Accounts created through registration may only ever be one of these (never admin).
+const REGISTRABLE_ROLES = ['intern', 'mentor'];
+
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
@@ -52,9 +57,13 @@ function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
 
-      if (portalRole && ['intern', 'admin'].includes(portalRole) && user.role !== portalRole) {
-        const expectedLabel = portalRole === 'admin' ? 'Admin' : 'Intern';
-        const actualLabel = user.role === 'admin' ? 'Admin' : 'Intern';
+      if (user.disabled) {
+        return res.status(403).json({ error: 'This account has been disabled. Contact an administrator.' });
+      }
+
+      if (portalRole && PORTAL_ROLES.includes(portalRole) && user.role !== portalRole) {
+        const expectedLabel = ROLE_LABELS[portalRole];
+        const actualLabel = ROLE_LABELS[user.role] || 'Intern';
         return res.status(403).json({
           error: `This account is registered as ${actualLabel}. Please use the ${actualLabel} login instead of the ${expectedLabel} portal.`,
         });
@@ -147,6 +156,11 @@ function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
         return res.status(statusCode).json({ error: problem.error });
       }
 
+      // Defence in depth: the role always comes from the validated invite and can never be admin.
+      if (!REGISTRABLE_ROLES.includes(invite.role)) {
+        return res.status(403).json({ error: 'Invitation link is invalid.' });
+      }
+
       if (invite.email !== email) {
         return res.status(403).json({
           error: 'This invitation was issued for a different email address.',
@@ -182,7 +196,7 @@ function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
           name,
           email: claimedInvite.email,
           passwordHash,
-          role: claimedInvite.role || 'intern',
+          role: REGISTRABLE_ROLES.includes(claimedInvite.role) ? claimedInvite.role : 'intern',
           department,
         });
       } catch (createErr) {

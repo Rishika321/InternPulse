@@ -22,7 +22,7 @@ const commentSchema = new mongoose.Schema(
     },
     authorRole: {
       type: String,
-      enum: ['intern', 'admin'],
+      enum: ['intern', 'mentor', 'admin'],
       default: 'admin',
     },
     createdAt: {
