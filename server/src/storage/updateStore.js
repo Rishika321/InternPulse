@@ -105,6 +105,14 @@ function pickUpdateFields(patch) {
   return out;
 }
 
+const hasMentorComment = (record) =>
+  (record.comments || []).some((c) => c.authorRole === 'mentor');
+
+const mongoWriteFilter = (id, { blockIfMentorCommented } = {}) => ({
+  _id: id,
+  ...(blockIfMentorCommented ? { 'comments.authorRole': { $ne: 'mentor' } } : {}),
+});
+
 class MongoUpdateStore {
   constructor() {
     this.mode = 'mongodb';
@@ -210,16 +218,20 @@ class MongoUpdateStore {
     return doc ? normalizeUpdateRecord(doc) : null;
   }
 
-  async update(id, patch) {
+  async update(id, patch, guard) {
     if (!mongoose.Types.ObjectId.isValid(id)) return null;
     const changes = pickUpdateFields(patch);
-    const doc = await Update.findByIdAndUpdate(id, { $set: changes }, { new: true, runValidators: true }).exec();
+    const doc = await Update.findOneAndUpdate(
+      mongoWriteFilter(id, guard),
+      { $set: changes },
+      { new: true, runValidators: true }
+    ).exec();
     return doc ? normalizeUpdateRecord(doc) : null;
   }
 
-  async remove(id) {
+  async remove(id, guard) {
     if (!mongoose.Types.ObjectId.isValid(id)) return false;
-    const doc = await Update.findByIdAndDelete(id).exec();
+    const doc = await Update.findOneAndDelete(mongoWriteFilter(id, guard)).exec();
     return Boolean(doc);
   }
 
@@ -361,12 +373,13 @@ class FileUpdateStore {
     return found ? normalizeUpdateRecord(found) : null;
   }
 
-  async update(id, patch) {
+  async update(id, patch, { blockIfMentorCommented = false } = {}) {
     const changes = pickUpdateFields(patch);
     const nextWrite = this.writeQueue.then(async () => {
       const all = await this.readAllRaw();
       const idx = all.findIndex((item) => item.id === id);
       if (idx === -1) return null;
+      if (blockIfMentorCommented && hasMentorComment(all[idx])) return null;
       all[idx] = { ...all[idx], ...changes, updatedAt: new Date().toISOString() };
       await fs.writeFile(this.filePath, JSON.stringify(all, null, 2) + '\n', 'utf8');
       return normalizeUpdateRecord(all[idx]);
@@ -375,10 +388,12 @@ class FileUpdateStore {
     return nextWrite;
   }
 
-  async remove(id) {
+  async remove(id, { blockIfMentorCommented = false } = {}) {
     const nextWrite = this.writeQueue.then(async () => {
       const all = await this.readAllRaw();
-      const next = all.filter((item) => item.id !== id);
+      const next = all.filter(
+        (item) => item.id !== id || (blockIfMentorCommented && hasMentorComment(item))
+      );
       if (next.length === all.length) return false;
       await fs.writeFile(this.filePath, JSON.stringify(next, null, 2) + '\n', 'utf8');
       return true;

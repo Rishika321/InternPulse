@@ -116,9 +116,67 @@ npm run build
 |---|---|
 | **Admin** | Invite mentors and interns, assign/reassign/unassign interns, enable/disable accounts, view all updates, stats, and exports. |
 | **Mentor** | View updates, progress, stats, and exports for **assigned interns only**, and leave feedback on them. Cannot invite or assign. |
-| **Intern** | Submit, edit, and delete **own** updates; view own progress and exports. Cannot see other interns' data or change their mentor. |
+| **Intern** | Submit updates, and edit or delete **own** updates on the day posted (until a mentor comments); view own progress and exports. Cannot see other interns' data or change their mentor. |
 
 Invitations are created by the admin only (Intern or Mentor). The role comes from the validated invitation,
 never from the registration form, and no invitation can create an admin. Update ownership always comes from
 the authenticated user; legacy updates without an owner are visible to admins only
 (`node server/scripts/link-legacy-updates.js` can safely link them, dry-run by default).
+
+## ✏️ Editing updates
+
+- An intern can edit or delete only their own update, only on the calendar day it was posted, and only while
+  no **mentor** has commented on it. Admin comments alone do not lock an update.
+- "Day" means midnight to midnight in `APP_TIMEZONE` (default `Asia/Kolkata`). Client timezones are ignored.
+- The API enforces this (`403` with a `code` of `EDIT_WINDOW_CLOSED` or `MENTOR_COMMENTED`; another intern's
+  update returns `404`). Admins can still edit or delete any update; mentors remain read and comment only.
+
+## 🔑 Passwords and login protection
+
+- All roles can change their own password (**Change Password** in the sidebar). The new password needs at
+  least 8 characters with a letter and a number. Sessions that are already signed in stay valid until expiry.
+- 5 consecutive wrong passwords for an account within 15 minutes lock it for 15 minutes (`429` with
+  `Retry-After`). A correct password resets the count. Wrong "current password" attempts are limited the same way.
+- The counter is per account and held in server memory: it resets on restart and is not shared between
+  instances. Anyone who knows an email address can lock that account for 15 minutes.
+
+## ⚙️ Environment variables added
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `CORS_ORIGINS` | No | Comma-separated exact frontend origins. Replaces the defaults; wildcards are rejected. Production default: `https://intern-pulse.vercel.app`. |
+| `APP_TIMEZONE` | No | IANA timezone for the same-day rule. Default `Asia/Kolkata`. |
+
+On Render also check that `NODE_ENV=production`, `STORAGE_MODE=mongodb` (so a database outage fails loudly
+instead of falling back to local files), `MONGODB_URI` and a long random `JWT_SECRET` are set.
+
+## 🧹 Removing the old demo accounts
+
+The first release seeded `admin@company.com`, `aarav@company.com`, `maya@company.com` and `liam@company.com`
+with passwords that are public in the Git history. `server/scripts/cleanup-demo-accounts.js` disables them.
+It matches email, name, role **and** a still-working public password, never a creation date.
+
+1. Take a database backup (Atlas snapshot, or `mongodump`).
+2. From `server/`, after `npm install`, set `MONGODB_URI` to the production connection string (in your shell
+   or an uncommitted `server/.env`). Use the exact value from Render, including the database name.
+3. Dry run, and check the printed target database and every listed account:
+   ```bash
+   node scripts/cleanup-demo-accounts.js
+   ```
+4. If `admin@company.com` is the account you actually use, **change its password in the app first**; the
+   script will then leave it alone. If it is your only admin but not one you want to keep, set `ADMIN_EMAIL`,
+   `ADMIN_PASSWORD` and `ADMIN_NAME` for a replacement and add `--create-admin` to the next step.
+5. Apply:
+   ```bash
+   node scripts/cleanup-demo-accounts.js --apply
+   ```
+6. Sign in as your real admin, confirm the old demo credentials are rejected, then remove the connection
+   string and `ADMIN_PASSWORD` from your machine.
+
+If a seeded account's password was changed by someone you do not recognise, add
+`--confirm-compromised=<email>`.
+
+Accounts are disabled and given a random password, not deleted, so their updates remain. Before changing
+anything the script writes a backup to `server/backups/` (Git-ignored; contains password hashes). To undo,
+restore that account's `passwordHash` and `disabled` values from the backup file. Doing so also restores the
+public password, so change it immediately.

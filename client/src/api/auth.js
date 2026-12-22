@@ -23,7 +23,7 @@ export function fetchCurrentUser() {
   return apiRequest('/api/auth/me');
 }
 
-export function changeAdminPassword({ currentPassword, newPassword, confirmPassword }) {
+export function changePassword({ currentPassword, newPassword, confirmPassword }) {
   return apiRequest('/api/auth/change-password', {
     method: 'POST',
     body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),

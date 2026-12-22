@@ -44,19 +44,21 @@ export default function SidebarLayout() {
           { to: '/admin/invites', label: 'Invite Users', icon: UserPlus },
           { to: '/updates', label: 'All Updates', icon: ListFilter },
           { to: '/reports', label: 'CSV Reports', icon: FileSpreadsheet },
-          { to: '/admin/change-password', label: 'Change Password', icon: KeyRound },
+          { to: '/change-password', label: 'Change Password', icon: KeyRound },
         ]
       : role === 'mentor'
         ? [
             { to: '/mentor', label: 'Mentor Dashboard', icon: LayoutDashboard, end: true },
             { to: '/updates', label: 'Intern Updates', icon: ListFilter },
             { to: '/reports', label: 'CSV Reports', icon: FileSpreadsheet },
+            { to: '/change-password', label: 'Change Password', icon: KeyRound },
           ]
         : [
             { to: '/', label: 'Submit Update', icon: ClipboardEdit, end: true },
             { to: '/progress', label: 'My Progress', icon: LayoutDashboard },
             { to: '/updates', label: 'My Updates', icon: ListFilter },
             { to: '/reports', label: 'My CSV Reports', icon: FileSpreadsheet },
+            { to: '/change-password', label: 'Change Password', icon: KeyRound },
           ];
 
   function handleLogout() {

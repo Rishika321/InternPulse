@@ -391,22 +391,24 @@ test('Individual update endpoints (GET/PUT/PATCH/DELETE/feedback) enforce owners
     assert.equal((await ctx.request(ctx.aarav.token, 'POST', `/api/updates/${ua.id}/feedback`, { text: 'x' })).status, 403);
     assert.equal((await ctx.request(ctx.admin.token, 'POST', `/api/updates/${um.id}/feedback`, { text: 'ok' })).status, 200);
 
+    // A mentor comment now locks `ua` for its owner, so the owner checks use a fresh update.
+    const own = await ctx.post(ctx.aarav, 'aarav second');
     // Owner can edit; ownership fields in the body are ignored.
-    const put = await ctx.request(ctx.aarav.token, 'PUT', `/api/updates/${ua.id}`, { ...body, userId: ctx.maya.user.id, internName: 'Maya Lin' });
+    const put = await ctx.request(ctx.aarav.token, 'PUT', `/api/updates/${own.id}`, { ...body, userId: ctx.maya.user.id, internName: 'Maya Lin' });
     assert.equal(put.status, 200);
     assert.equal(put.body.update.didToday, 'changed');
     assert.equal(put.body.update.userId, ctx.aarav.user.id);
     assert.equal(put.body.update.internName, 'Aarav Patel');
-    const patch = await ctx.request(ctx.aarav.token, 'PATCH', `/api/updates/${ua.id}`, { status: 'Blocked', userId: ctx.liam.user.id });
+    const patch = await ctx.request(ctx.aarav.token, 'PATCH', `/api/updates/${own.id}`, { status: 'Blocked', userId: ctx.liam.user.id });
     assert.equal(patch.status, 200);
     assert.equal(patch.body.update.status, 'Blocked');
     assert.equal(patch.body.update.didToday, 'changed');
     assert.equal(patch.body.update.userId, ctx.aarav.user.id);
-    assert.equal((await ctx.request(ctx.aarav.token, 'PATCH', `/api/updates/${ua.id}`, { status: 'Nope' })).status, 400);
+    assert.equal((await ctx.request(ctx.aarav.token, 'PATCH', `/api/updates/${own.id}`, { status: 'Nope' })).status, 400);
 
     // Owner can delete; admin can delete anyone's.
-    assert.equal((await ctx.request(ctx.aarav.token, 'DELETE', `/api/updates/${ua.id}`)).status, 200);
-    assert.equal((await ctx.request(ctx.aarav.token, 'GET', `/api/updates/${ua.id}`)).status, 404);
+    assert.equal((await ctx.request(ctx.aarav.token, 'DELETE', `/api/updates/${own.id}`)).status, 200);
+    assert.equal((await ctx.request(ctx.aarav.token, 'GET', `/api/updates/${own.id}`)).status, 404);
     assert.equal((await ctx.request(ctx.admin.token, 'DELETE', `/api/updates/${um.id}`)).status, 200);
     assert.equal((await ctx.request(ctx.admin.token, 'GET', `/api/updates/${ul.id}`)).status, 200);
     assert.equal((await ctx.request(ctx.admin.token, 'GET', '/api/updates/missing-id')).status, 404);

@@ -57,7 +57,7 @@ function validatePayload(body, fallbackName = '') {
   };
 }
 
-function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
+function createUpdatesRouter(store, userStore, { authenticate, authorize }, updateLock) {
   const router = express.Router();
 
   router.use(authenticate);
@@ -83,7 +83,7 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
       const result = await store.list({ name, date, status, tzOffset, userIds });
 
       res.json({
-        updates: result.updates,
+        updates: result.updates.map((u) => updateLock.withPermissions(req.user, u)),
         names: result.names,
         storageMode: store.mode,
       });
@@ -98,7 +98,7 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
       if (!update) {
         return res.status(404).json({ error: 'Update not found.' });
       }
-      return res.json({ update });
+      return res.json({ update: updateLock.withPermissions(req.user, update) });
     } catch (err) {
       return next(err);
     }
@@ -126,13 +126,32 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
       });
 
       return res.status(201).json({
-        update: created,
+        update: updateLock.withPermissions(req.user, created),
         storageMode: store.mode,
       });
     } catch (err) {
       return next(err);
     }
   });
+
+  // Owner-intern restrictions (same day, no mentor comment). Admins are not restricted.
+  // Returns true when a 403 has been sent.
+  function rejectIfLocked(req, res, update) {
+    if (req.user.role !== 'intern') return false;
+    const lock = updateLock.getInternLock(update);
+    if (!lock) return false;
+    res.status(403).json({ error: lock.message, code: lock.code });
+    return true;
+  }
+
+  // The store re-checks for a mentor comment at write time, closing the gap between check and write.
+  const writeGuard = (req) => ({ blockIfMentorCommented: req.user.role === 'intern' });
+
+  async function sendWriteFailure(req, res) {
+    const latest = await loadVisibleUpdate(req);
+    if (latest && rejectIfLocked(req, res, latest)) return null;
+    return res.status(404).json({ error: 'Update not found.' });
+  }
 
   async function handleEdit(req, res, next, { partial }) {
     try {
@@ -143,6 +162,7 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
       if (!canModifyUpdate(req.user, existing)) {
         return res.status(403).json({ error: 'You do not have permission to modify this update.' });
       }
+      if (rejectIfLocked(req, res, existing)) return null;
 
       const base = partial
         ? {
@@ -176,8 +196,9 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
         planTomorrow: data.planTomorrow,
         blockers: data.blockers,
         status: data.status,
-      });
-      return res.json({ update: updated });
+      }, writeGuard(req));
+      if (!updated) return await sendWriteFailure(req, res);
+      return res.json({ update: updateLock.withPermissions(req.user, updated) });
     } catch (err) {
       return next(err);
     }
@@ -195,7 +216,9 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
       if (!canModifyUpdate(req.user, existing)) {
         return res.status(403).json({ error: 'You do not have permission to delete this update.' });
       }
-      await store.remove(existing.id);
+      if (rejectIfLocked(req, res, existing)) return null;
+      const removed = await store.remove(existing.id, writeGuard(req));
+      if (!removed) return await sendWriteFailure(req, res);
       return res.json({ ok: true });
     } catch (err) {
       return next(err);
@@ -235,7 +258,7 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }) {
         return res.status(404).json({ error: 'Update not found.' });
       }
 
-      return res.json({ update: updated });
+      return res.json({ update: updateLock.withPermissions(req.user, updated) });
     } catch (err) {
       return next(err);
     }

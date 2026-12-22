@@ -10,8 +10,9 @@ import {
   Lock,
   ShieldCheck,
 } from 'lucide-react';
-import { changeAdminPassword } from '../api/auth';
+import { changePassword } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
+import { homePathForRole, ROLE_LABELS } from '../utils/roles';
 
 const INITIAL_FORM = {
   currentPassword: '',
@@ -21,6 +22,7 @@ const INITIAL_FORM = {
 
 export default function ChangePasswordPage() {
   const { user } = useAuth();
+  const homePath = homePathForRole(user?.role);
   const [form, setForm] = useState(INITIAL_FORM);
   const [showPasswords, setShowPasswords] = useState({
     current: false,
@@ -55,6 +57,8 @@ export default function ChangePasswordPage() {
       errors.newPassword = 'New password is required.';
     } else if (form.newPassword.length < 8) {
       errors.newPassword = 'New password must be at least 8 characters long.';
+    } else if (!/[A-Za-z]/.test(form.newPassword) || !/\d/.test(form.newPassword)) {
+      errors.newPassword = 'New password must include at least one letter and one number.';
     } else if (form.currentPassword && form.newPassword === form.currentPassword) {
       errors.newPassword = 'New password must be different from your current password.';
     }
@@ -79,7 +83,7 @@ export default function ChangePasswordPage() {
 
     setSubmitting(true);
     try {
-      const data = await changeAdminPassword(form);
+      const data = await changePassword(form);
       setSuccessMessage(data.message || 'Password changed successfully.');
       setForm(INITIAL_FORM);
       setFieldErrors({});
@@ -101,16 +105,16 @@ export default function ChangePasswordPage() {
     <section className="page-section narrow">
       <div className="page-header split">
         <div>
-          <span className="eyebrow">Admin Security</span>
+          <span className="eyebrow">Account Security</span>
           <h1>Change Password</h1>
           <p className="subtitle">
-            Update the password for your admin account ({user?.email}).
+            Update the password for your account ({user?.email}).
           </p>
         </div>
 
-        <Link to="/admin" className="btn btn-secondary">
+        <Link to={homePath} className="btn btn-secondary">
           <ArrowLeft size={15} />
-          <span>Back to Dashboard</span>
+          <span>Back</span>
         </Link>
       </div>
 
@@ -120,7 +124,7 @@ export default function ChangePasswordPage() {
             <CheckCircle2 size={18} className="alert-icon" />
             <div>
               <strong>{successMessage}</strong>
-              <p>Use your new password the next time you sign in to the Admin portal.</p>
+              <p>Use your new password the next time you sign in to the {ROLE_LABELS[user?.role] || 'Intern'} portal.</p>
             </div>
           </div>
         </div>
@@ -139,7 +143,7 @@ export default function ChangePasswordPage() {
         <div className="security-banner">
           <ShieldCheck size={18} />
           <span>
-            Passwords require at least 8 characters and are verified &amp; hashed securely.
+            Passwords require at least 8 characters with a letter and a number, and are verified &amp; hashed securely.
           </span>
         </div>
 
@@ -238,7 +242,7 @@ export default function ChangePasswordPage() {
         </div>
 
         <div className="form-actions">
-          <Link to="/admin" className="btn btn-ghost">
+          <Link to={homePath} className="btn btn-ghost">
             Cancel
           </Link>
           <button type="submit" className="btn btn-primary" disabled={submitting}>

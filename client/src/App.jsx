@@ -42,6 +42,7 @@ export default function App() {
               <Route path="/" element={<HomeRedirect />} />
               <Route path="/updates" element={<UpdatesListPage />} />
               <Route path="/reports" element={<ReportsPage />} />
+              <Route path="/change-password" element={<ChangePasswordPage />} />
 
               <Route element={<ProtectedRoute allowedRoles={['intern']} />}>
                 <Route path="/submit" element={<SubmitUpdatePage />} />
@@ -56,7 +57,7 @@ export default function App() {
                 <Route path="/admin" element={<AdminDashboardPage scope="admin" />} />
                 <Route path="/admin/invites" element={<AdminInvitesPage />} />
                 <Route path="/admin/people" element={<AdminPeoplePage />} />
-                <Route path="/admin/change-password" element={<ChangePasswordPage />} />
+                <Route path="/admin/change-password" element={<Navigate to="/change-password" replace />} />
               </Route>
             </Route>
           </Route>

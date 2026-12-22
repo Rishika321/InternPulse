@@ -19,6 +19,7 @@ import {
 import { downloadCsvReport } from '../api/admin';
 import { addUpdateFeedback, fetchUpdates } from '../api/updates';
 import StatusBadge from '../components/StatusBadge';
+import UpdateActions from '../components/UpdateActions';
 import { useAuth } from '../context/AuthContext';
 
 function formatTimestamp(isoString) {
@@ -68,6 +69,7 @@ function getTodayInputValue() {
 
 export default function UpdatesListPage() {
   const { isAdmin, isMentor } = useAuth();
+  const isIntern = !isAdmin && !isMentor;
   const canComment = isAdmin || isMentor;
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -548,6 +550,15 @@ export default function UpdatesListPage() {
                     <p>{hasBlockers ? item.blockers : 'No blockers reported.'}</p>
                   </div>
                 </div>
+
+                {isIntern && (
+                  <UpdateActions
+                    update={item}
+                    onSaved={(saved) => setUpdates((prev) => prev.map((u) => (u.id === saved.id ? saved : u)))}
+                    onDeleted={(id) => setUpdates((prev) => prev.filter((u) => u.id !== id))}
+                    onRefresh={loadUpdates}
+                  />
+                )}
 
                 {(comments.length > 0 || canComment) && (
                   <div className="feedback-section">

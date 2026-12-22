@@ -1,6 +1,8 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { signToken } = require('../middleware/auth');
+const { sendLockedResponse } = require('../security/loginLimiter');
+const { getPasswordProblem } = require('../security/passwordPolicy');
 
 const PORTAL_ROLES = ['intern', 'mentor', 'admin'];
 const ROLE_LABELS = { intern: 'Intern', mentor: 'Mentor', admin: 'Admin' };
@@ -27,7 +29,7 @@ function resolveInviteProblem(invite) {
   return null;
 }
 
-function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
+function createAuthRouter(userStore, inviteStore, { authenticate }, loginLimiter) {
   const router = express.Router();
 
   router.post('/login', async (req, res, next) => {
@@ -47,6 +49,13 @@ function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
         return res.status(400).json({ error: 'Please check your login details.', fields });
       }
 
+      // Counted per account (known or not, so responses do not reveal which emails exist).
+      const limiterKey = `login:${email}`;
+      const attempt = loginLimiter.attempt(limiterKey);
+      if (!attempt.allowed) {
+        return sendLockedResponse(res, attempt.retryAfterSeconds);
+      }
+
       const user = await userStore.findByEmail(email);
       if (!user) {
         return res.status(401).json({ error: 'Invalid email or password.' });
@@ -56,6 +65,7 @@ function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
       if (!passwordMatches) {
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
+      loginLimiter.reset(limiterKey);
 
       if (user.disabled) {
         return res.status(403).json({ error: 'This account has been disabled. Contact an administrator.' });
@@ -222,7 +232,7 @@ function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
     res.json({ user: req.user });
   });
 
-  router.post('/change-password', authenticate, authorize('admin'), async (req, res, next) => {
+  router.post('/change-password', authenticate, async (req, res, next) => {
     try {
       const currentPassword =
         typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
@@ -237,8 +247,8 @@ function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
       }
       if (!newPassword) {
         fields.newPassword = 'New password is required.';
-      } else if (newPassword.length < 8) {
-        fields.newPassword = 'New password must be at least 8 characters long.';
+      } else if (getPasswordProblem(newPassword)) {
+        fields.newPassword = getPasswordProblem(newPassword);
       }
       if (!confirmPassword) {
         fields.confirmPassword = 'Please confirm your new password.';
@@ -253,18 +263,26 @@ function createAuthRouter(userStore, inviteStore, { authenticate, authorize }) {
         });
       }
 
-      const adminUser = await userStore.findByIdWithPassword(req.user.id);
-      if (!adminUser || adminUser.role !== 'admin') {
-        return res.status(403).json({ error: 'Only authenticated admins can change their password.' });
+      // The account is always the authenticated one; no id or email is read from the request.
+      const account = await userStore.findByIdWithPassword(req.user.id);
+      if (!account) {
+        return res.status(401).json({ error: 'Session is no longer valid. Please log in again.' });
       }
 
-      const currentMatches = await bcrypt.compare(currentPassword, adminUser.passwordHash);
+      const limiterKey = `password:${req.user.id}`;
+      const attempt = loginLimiter.attempt(limiterKey);
+      if (!attempt.allowed) {
+        return sendLockedResponse(res, attempt.retryAfterSeconds);
+      }
+
+      const currentMatches = await bcrypt.compare(currentPassword, account.passwordHash);
       if (!currentMatches) {
         return res.status(400).json({
           error: 'Current password is incorrect.',
           fields: { currentPassword: 'Current password is incorrect.' },
         });
       }
+      loginLimiter.reset(limiterKey);
 
       if (newPassword === currentPassword) {
         return res.status(400).json({
