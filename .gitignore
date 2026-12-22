@@ -18,3 +18,5 @@ server/data/*.json
 
 # Logs
 *.log
+# Database cleanup backups (contain password hashes)
+server/backups/

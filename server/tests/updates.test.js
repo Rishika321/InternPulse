@@ -294,10 +294,9 @@ test('Updates preserve legacy records, sort newest first, filter by name/date/st
   }
 });
 
-test('POST /api/auth/change-password validates fields, enforces admin RBAC, verifies current password, and updates hash', async () => {
+test('POST /api/auth/change-password validates fields, requires authentication, verifies current password, and updates hash', async () => {
   const { baseUrl, cleanup } = await startTestServer();
   try {
-    const { body: internAuth } = await login(baseUrl, 'aarav@company.com', 'Intern@123', 'intern');
     const { body: adminAuth } = await login(baseUrl, 'admin@company.com', 'Admin@123', 'admin');
 
     // Unauthenticated rejected
@@ -311,21 +310,6 @@ test('POST /api/auth/change-password validates fields, enforces admin RBAC, veri
       }),
     });
     assert.equal(unauthRes.status, 401);
-
-    // Intern cannot change password via admin endpoint
-    const internRes = await fetch(`${baseUrl}/api/auth/change-password`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${internAuth.token}`,
-      },
-      body: JSON.stringify({
-        currentPassword: 'Intern@123',
-        newPassword: 'NewPassword@123',
-        confirmPassword: 'NewPassword@123',
-      }),
-    });
-    assert.equal(internRes.status, 403);
 
     // Rejects short new password (< 8 chars) and mismatch
     const invalidRes = await fetch(`${baseUrl}/api/auth/change-password`, {

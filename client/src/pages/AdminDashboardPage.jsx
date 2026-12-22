@@ -144,7 +144,7 @@ export default function AdminDashboardPage({ scope = 'admin' }) {
                 <UserPlus size={15} />
                 <span>Invite Users</span>
               </Link>
-              <Link to="/admin/change-password" className="btn btn-secondary">
+              <Link to="/change-password" className="btn btn-secondary">
                 <KeyRound size={15} />
                 <span>Change Password</span>
               </Link>

@@ -8,16 +8,24 @@ const { createUpdatesRouter } = require('./routes/updates');
 const { createAdminRouter } = require('./routes/admin');
 const { createReportsRouter } = require('./routes/reports');
 const { createStatsRouter } = require('./routes/stats');
+const { createLoginLimiter } = require('./security/loginLimiter');
+const { resolveAllowedOrigins } = require('./security/cors');
+const { createUpdateLock } = require('./updateLock');
 
 function createApp(storesOrUpdateStore, maybeUserStore, maybeInviteStore) {
   const updateStore = storesOrUpdateStore?.updateStore || storesOrUpdateStore;
   const userStore = storesOrUpdateStore?.userStore || maybeUserStore;
   const inviteStore = storesOrUpdateStore?.inviteStore || maybeInviteStore || null;
 
+  // Optional overrides, used by tests to control the clock and environment.
+  const { env = process.env, now = () => Date.now() } = storesOrUpdateStore || {};
+  const loginLimiter = createLoginLimiter({ now });
+  const updateLock = createUpdateLock({ timeZone: env.APP_TIMEZONE, now });
+
   const app = express();
   const authMiddleware = createAuthMiddleware(userStore);
 
-  app.use(cors());
+  app.use(cors({ origin: resolveAllowedOrigins(env) }));
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -27,8 +35,8 @@ function createApp(storesOrUpdateStore, maybeUserStore, maybeInviteStore) {
     });
   });
 
-  app.use('/api/auth', createAuthRouter(userStore, inviteStore, authMiddleware));
-  app.use('/api/updates', createUpdatesRouter(updateStore, userStore, authMiddleware));
+  app.use('/api/auth', createAuthRouter(userStore, inviteStore, authMiddleware, loginLimiter));
+  app.use('/api/updates', createUpdatesRouter(updateStore, userStore, authMiddleware, updateLock));
   app.use('/api/admin', createAdminRouter({ updateStore, userStore, inviteStore }, authMiddleware));
   app.use('/api/reports', createReportsRouter(updateStore, userStore, authMiddleware));
   app.use('/api/stats', createStatsRouter({ updateStore, userStore }, authMiddleware));
