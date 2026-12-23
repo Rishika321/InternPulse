@@ -11,6 +11,10 @@ export function fetchUpdates({ name = '', date = '', status = '' } = {}) {
   return apiRequest(`/api/updates${query ? `?${query}` : ''}`);
 }
 
+export function fetchTodayUpdate() {
+  return apiRequest('/api/updates/today');
+}
+
 export function createUpdate(payload) {
   return apiRequest('/api/updates', {
     method: 'POST',

@@ -92,6 +92,20 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }, upda
     }
   });
 
+  // The caller's own update for the current day (APP_TIMEZONE), or null. Must precede '/:id'.
+  router.get('/today', authorize('intern'), async (req, res, next) => {
+    try {
+      const now = updateLock.now();
+      const update = await store.findForDay(req.user.id, { now, toDayKey: updateLock.dayKey });
+      res.json({
+        date: updateLock.dayKey(now),
+        update: update ? updateLock.withPermissions(req.user, update) : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/:id', async (req, res, next) => {
     try {
       const update = await loadVisibleUpdate(req);
@@ -119,14 +133,21 @@ function createUpdatesRouter(store, userStore, { authenticate, authorize }, upda
         });
       }
 
-      const created = await store.create({
-        ...data,
-        internName: req.user.name,
-        userId: req.user.id,
-      });
+      const { created, update } = await store.createForDay(
+        { ...data, internName: req.user.name, userId: req.user.id },
+        { now: updateLock.now(), toDayKey: updateLock.dayKey }
+      );
+
+      if (!created) {
+        return res.status(409).json({
+          error: 'You have already submitted an update today. Edit that update instead.',
+          code: 'UPDATE_EXISTS',
+          update: updateLock.withPermissions(req.user, update),
+        });
+      }
 
       return res.status(201).json({
-        update: updateLock.withPermissions(req.user, created),
+        update: updateLock.withPermissions(req.user, update),
         storageMode: store.mode,
       });
     } catch (err) {
