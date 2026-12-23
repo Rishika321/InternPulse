@@ -131,6 +131,18 @@ the authenticated user; legacy updates without an owner are visible to admins on
 - The API enforces this (`403` with a `code` of `EDIT_WINDOW_CLOSED` or `MENTOR_COMMENTED`; another intern's
   update returns `404`). Admins can still edit or delete any update; mentors remain read and comment only.
 
+## 📅 One update per day
+
+- Each intern has at most one update per calendar day in `APP_TIMEZONE`. `GET /api/updates/today` returns it
+  (or `null`), and the submit page opens it for editing.
+- A second `POST /api/updates` on the same day returns `409` with `code: "UPDATE_EXISTS"` and the existing
+  update; nothing is created or overwritten. Edit it with `PATCH /api/updates/:id`.
+- Simultaneous submissions are settled by a partial unique index in MongoDB and by the write queue in file
+  storage. File storage is safe for **one server process only**.
+- Historical records are not modified or removed, including days that already hold several updates.
+- MongoDB tests run only when `MONGODB_TEST_URI` points at a disposable server:
+  `MONGODB_TEST_URI=mongodb://127.0.0.1:27017 npm test`.
+
 ## 🔑 Passwords and login protection
 
 - All roles can change their own password (**Change Password** in the sidebar). The new password needs at
@@ -180,3 +192,4 @@ Accounts are disabled and given a random password, not deleted, so their updates
 anything the script writes a backup to `server/backups/` (Git-ignored; contains password hashes). To undo,
 restore that account's `passwordHash` and `disabled` values from the backup file. Doing so also restores the
 public password, so change it immediately.
+

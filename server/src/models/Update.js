@@ -76,6 +76,10 @@ const updateSchema = new mongoose.Schema(
       enum: UPDATE_STATUSES,
       default: 'In Progress',
     },
+    // Calendar day (YYYY-MM-DD in APP_TIMEZONE) the update was posted. Older records have none.
+    dayKey: {
+      type: String,
+    },
     comments: {
       type: [commentSchema],
       default: [],
@@ -90,6 +94,16 @@ updateSchema.index({ createdAt: -1 });
 updateSchema.index({ internName: 1 });
 updateSchema.index({ status: 1 });
 updateSchema.index({ userId: 1 });
+// One update per owner per day. Partial, so records without dayKey (all historical data) are
+// never indexed and can neither block the index build nor need to be changed.
+updateSchema.index(
+  { userId: 1, dayKey: 1 },
+  {
+    unique: true,
+    name: 'one_update_per_user_per_day',
+    partialFilterExpression: { userId: { $gt: '' }, dayKey: { $type: 'string' } },
+  }
+);
 
 updateSchema.set('toJSON', {
   transform: (_doc, ret) => {

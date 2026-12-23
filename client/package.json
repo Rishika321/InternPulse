@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "intern-daily-update-tracker": "file:..",
@@ -16,7 +17,11 @@
     "react-router-dom": "^7.1.1"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^6.0.7"
+    "jsdom": "^26.1.0",
+    "vite": "^6.0.7",
+    "vitest": "^3.2.7"
   }
 }

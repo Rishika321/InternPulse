@@ -53,7 +53,7 @@ function createUpdateLock({ timeZone, now = () => Date.now() } = {}) {
     };
   }
 
-  return { getInternLock, withPermissions };
+  return { getInternLock, withPermissions, dayKey, now };
 }
 
 module.exports = { createUpdateLock, createDayKey, DEFAULT_TIMEZONE, MENTOR_LOCK };

@@ -392,6 +392,12 @@ test('Individual update endpoints (GET/PUT/PATCH/DELETE/feedback) enforce owners
     assert.equal((await ctx.request(ctx.admin.token, 'POST', `/api/updates/${um.id}/feedback`, { text: 'ok' })).status, 200);
 
     // A mentor comment now locks `ua` for its owner, so the owner checks use a fresh update.
+    // One update per day, so move `ua` to an earlier day first.
+    const records = await ctx.updateStore.readAllRaw();
+    const earlier = records.find((r) => r.id === ua.id);
+    earlier.createdAt = new Date(Date.now() - 3 * 86400000).toISOString();
+    delete earlier.dayKey;
+    await ctx.updateStore.writeAll(records);
     const own = await ctx.post(ctx.aarav, 'aarav second');
     // Owner can edit; ownership fields in the body are ignored.
     const put = await ctx.request(ctx.aarav.token, 'PUT', `/api/updates/${own.id}`, { ...body, userId: ctx.maya.user.id, internName: 'Maya Lin' });

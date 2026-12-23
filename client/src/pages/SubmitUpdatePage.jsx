@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -6,10 +6,11 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock3,
+  Lock,
   Send,
   User,
 } from 'lucide-react';
-import { createUpdate } from '../api/updates';
+import { createUpdate, editUpdate, fetchTodayUpdate } from '../api/updates';
 import { useAuth } from '../context/AuthContext';
 
 const STATUS_OPTIONS = [
@@ -36,15 +37,29 @@ const STATUS_OPTIONS = [
   },
 ];
 
+const emptyForm = (internName = '') => ({
+  internName,
+  status: 'In Progress',
+  didToday: '',
+  planTomorrow: '',
+  blockers: '',
+});
+
+const formFrom = (update) => ({
+  internName: update.internName,
+  status: update.status,
+  didToday: update.didToday,
+  planTomorrow: update.planTomorrow,
+  blockers: update.blockers,
+});
+
 export default function SubmitUpdatePage() {
   const { user } = useAuth();
-  const [form, setForm] = useState({
-    internName: user?.name || '',
-    status: 'In Progress',
-    didToday: '',
-    planTomorrow: '',
-    blockers: '',
-  });
+  const [form, setForm] = useState(() => emptyForm(user?.name));
+  const [existing, setExisting] = useState(null); // today's update, once there is one
+  const [isLoading, setIsLoading] = useState(true);
+  const [unsavedForm, setUnsavedForm] = useState(null); // text displaced by a duplicate submit
+  const submitting = useRef(false); // state updates too late to stop a double submit
   const [fieldErrors, setFieldErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -55,6 +70,45 @@ export default function SubmitUpdatePage() {
       setForm((prev) => ({ ...prev, internName: user.name }));
     }
   }, [user, form.internName]);
+
+  const openExisting = useCallback((update) => {
+    setExisting(update);
+    setForm(formFrom(update));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setIsLoading(true);
+    setExisting(null);
+    setForm(emptyForm(user?.name));
+    fetchTodayUpdate()
+      .then((data) => {
+        if (active && data.update) openExisting(data.update);
+      })
+      // The form stays usable: the server still refuses a duplicate on submit.
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.name, openExisting]);
+
+  const isEditing = Boolean(existing);
+  const lockReason = existing?.permissions?.lockReason || '';
+  const isDisabled = isLoading || Boolean(lockReason);
+
+  // The day changed, a mentor commented, or the update was removed since it was loaded.
+  async function resync() {
+    const { update } = await fetchTodayUpdate();
+    if (!update) {
+      setExisting(null); // keep the typed text so it can be submitted for the new day
+    } else if (update.id !== existing.id || update.permissions?.lockReason) {
+      setUnsavedForm(form);
+      openExisting(update);
+    }
+  }
 
   function handleChange(e) {
     const { name, value } = e.target;
@@ -88,6 +142,7 @@ export default function SubmitUpdatePage() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (submitting.current || isDisabled) return;
     setSubmittedUpdate(null);
     setSubmitError('');
 
@@ -97,30 +152,36 @@ export default function SubmitUpdatePage() {
       return;
     }
 
+    const content = {
+      status: form.status,
+      didToday: form.didToday.trim(),
+      planTomorrow: form.planTomorrow.trim(),
+      blockers: form.blockers.trim(),
+    };
+
+    submitting.current = true;
     setIsSubmitting(true);
     try {
-      const result = await createUpdate({
-        internName: form.internName.trim(),
-        status: form.status,
-        didToday: form.didToday.trim(),
-        planTomorrow: form.planTomorrow.trim(),
-        blockers: form.blockers.trim(),
-      });
+      const result = isEditing
+        ? await editUpdate(existing.id, content)
+        : await createUpdate({ internName: form.internName.trim(), ...content });
+      openExisting(result.update);
       setSubmittedUpdate(result.update);
-      setForm({
-        internName: user?.name || '',
-        status: 'In Progress',
-        didToday: '',
-        planTomorrow: '',
-        blockers: '',
-      });
+      setUnsavedForm(null);
       setFieldErrors({});
     } catch (err) {
+      if (err.code === 'UPDATE_EXISTS') {
+        setUnsavedForm(form);
+        openExisting(err.data.update);
+      } else if (isEditing && (err.status === 403 || err.status === 404)) {
+        await resync().catch(() => {});
+      }
       if (err.fields && Object.keys(err.fields).length > 0) {
         setFieldErrors(err.fields);
       }
       setSubmitError(err.message || 'Unable to submit your update.');
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   }
@@ -129,7 +190,7 @@ export default function SubmitUpdatePage() {
     <section className="page-section narrow">
       <div className="page-header">
         <span className="eyebrow">Daily Check-in</span>
-        <h1>Log your daily update</h1>
+        <h1>{isEditing ? "Edit today's update" : 'Log your daily update'}</h1>
         <p className="subtitle">
           Share today&apos;s progress, current status, tomorrow&apos;s focus, and any blockers.
         </p>
@@ -162,7 +223,36 @@ export default function SubmitUpdatePage() {
         </div>
       )}
 
-      <form className="card form-card" onSubmit={handleSubmit} noValidate>
+      {lockReason && (
+        <div className="alert" role="status">
+          <div className="alert-body">
+            <Lock size={18} className="alert-icon" />
+            <span>{lockReason}</span>
+          </div>
+        </div>
+      )}
+
+      {unsavedForm && !lockReason && (
+        <div className="alert">
+          <div className="alert-body">
+            <span>Your saved update is loaded below. What you just typed has not been saved.</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setForm(unsavedForm);
+              setUnsavedForm(null);
+              setSubmitError('');
+            }}
+          >
+            Use what I typed
+          </button>
+        </div>
+      )}
+
+      <form className="card form-card" onSubmit={handleSubmit} noValidate aria-busy={isLoading}>
+        <fieldset className="form-fields" disabled={isDisabled}>
         <div className="field">
           <label htmlFor="internName">
             <User size={15} />
@@ -292,13 +382,21 @@ export default function SubmitUpdatePage() {
           {fieldErrors.blockers && <p className="field-error">{fieldErrors.blockers}</p>}
         </div>
 
+        </fieldset>
+
         <div className="form-actions">
           <Link to="/updates" className="btn btn-ghost">
             Browse all updates
           </Link>
-          <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
+          <button type="submit" className="btn btn-primary" disabled={isSubmitting || isDisabled}>
             <Send size={15} />
-            <span>{isSubmitting ? 'Submitting...' : 'Submit Update'}</span>
+            <span>
+              {isLoading
+                ? 'Loading...'
+                : isSubmitting
+                  ? isEditing ? 'Saving...' : 'Submitting...'
+                  : isEditing ? 'Save changes' : 'Submit Update'}
+            </span>
           </button>
         </div>
       </form>

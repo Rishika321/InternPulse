@@ -108,6 +108,22 @@ function pickUpdateFields(patch) {
 const hasMentorComment = (record) =>
   (record.comments || []).some((c) => c.authorRole === 'mentor');
 
+// Only records created this recently can fall on the current calendar day in any timezone.
+const RECENT_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * The record that already occupies `userId`'s day. `createdAt` also covers records saved before
+ * dayKey existed; the stored dayKey covers an APP_TIMEZONE change.
+ */
+function pickForDay(records, userId, now, toDayKey) {
+  const today = toDayKey(now);
+  const own = records.filter((r) => r.userId === userId);
+  const posted = own
+    .filter((r) => toDayKey(r.createdAt) === today)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  return posted[0] || own.find((r) => r.dayKey === today) || null;
+}
+
 const mongoWriteFilter = (id, { blockIfMentorCommented } = {}) => ({
   _id: id,
   ...(blockIfMentorCommented ? { 'comments.authorRole': { $ne: 'mentor' } } : {}),
@@ -129,6 +145,41 @@ class MongoUpdateStore {
       comments: [],
     });
     return normalizeUpdateRecord(doc);
+  }
+
+  async findForDay(userId, { now, toDayKey }) {
+    if (!userId) return null;
+    const docs = await Update.find({
+      userId,
+      $or: [{ dayKey: toDayKey(now) }, { createdAt: { $gte: new Date(now - RECENT_MS) } }],
+    }).exec();
+    const found = pickForDay(docs, userId, now, toDayKey);
+    return found ? normalizeUpdateRecord(found) : null;
+  }
+
+  /** Inserts today's update, or returns the one that already exists. Never overwrites. */
+  async createForDay(fields, { now, toDayKey }) {
+    // Two attempts: the record that won a race may be deleted before it can be read back.
+    for (let attempt = 0; ; attempt += 1) {
+      const existing = await this.findForDay(fields.userId, { now, toDayKey });
+      if (existing) return { created: false, update: existing };
+      const at = new Date(now);
+      const doc = new Update({
+        ...fields,
+        comments: [],
+        dayKey: toDayKey(now),
+        createdAt: at,
+        updatedAt: at,
+      });
+      try {
+        // timestamps: false keeps createdAt on the same clock as dayKey.
+        await doc.save({ timestamps: false });
+        return { created: true, update: normalizeUpdateRecord(doc) };
+      } catch (err) {
+        // The unique index rejected a simultaneous submission.
+        if (err.code !== 11000 || attempt > 0) throw err;
+      }
+    }
   }
 
   /**
@@ -271,7 +322,10 @@ class FileUpdateStore {
     try {
       await fs.access(this.filePath);
     } catch {
-      await fs.writeFile(this.filePath, '[]\n', 'utf8');
+      // 'wx': never overwrite a file that another request has just created.
+      await fs.writeFile(this.filePath, '[]\n', { encoding: 'utf8', flag: 'wx' }).catch((err) => {
+        if (err.code !== 'EEXIST') throw err;
+      });
     }
   }
 
@@ -286,9 +340,19 @@ class FileUpdateStore {
     }
   }
 
-  async create({ userId = '', internName, didToday, planTomorrow, blockers = '', status = 'In Progress' }) {
-    const now = new Date().toISOString();
-    const record = {
+  // Write to a temporary file and rename, so a concurrent reader never sees a half-written file.
+  async writeAll(records) {
+    const tempPath = `${this.filePath}.${process.pid}.tmp`;
+    await fs.writeFile(tempPath, JSON.stringify(records, null, 2) + '\n', 'utf8');
+    await fs.rename(tempPath, this.filePath);
+  }
+
+  buildRecord(
+    { userId = '', internName, didToday, planTomorrow, blockers = '', status = 'In Progress' },
+    at = Date.now()
+  ) {
+    const now = new Date(at).toISOString();
+    return {
       id: crypto.randomUUID(),
       userId,
       internName,
@@ -300,14 +364,40 @@ class FileUpdateStore {
       createdAt: now,
       updatedAt: now,
     };
+  }
 
+  async create(fields) {
+    const record = this.buildRecord(fields);
     const nextWrite = this.writeQueue.then(async () => {
       const all = await this.readAllRaw();
       all.push(record);
-      await fs.writeFile(this.filePath, JSON.stringify(all, null, 2) + '\n', 'utf8');
+      await this.writeAll(all);
       return normalizeUpdateRecord(record);
     });
 
+    this.writeQueue = nextWrite.catch(() => {});
+    return nextWrite;
+  }
+
+  async findForDay(userId, { now, toDayKey }) {
+    if (!userId) return null;
+    await this.writeQueue;
+    const found = pickForDay(await this.readAllRaw(), userId, now, toDayKey);
+    return found ? normalizeUpdateRecord(found) : null;
+  }
+
+  /** Inserts today's update, or returns the one that already exists. Never overwrites. */
+  async createForDay(fields, { now, toDayKey }) {
+    // The check and the insert share one queue slot, so no other write can come between them.
+    const nextWrite = this.writeQueue.then(async () => {
+      const all = await this.readAllRaw();
+      const existing = pickForDay(all, fields.userId, now, toDayKey);
+      if (existing) return { created: false, update: normalizeUpdateRecord(existing) };
+      const record = { ...this.buildRecord(fields, now), dayKey: toDayKey(now) };
+      all.push(record);
+      await this.writeAll(all);
+      return { created: true, update: normalizeUpdateRecord(record) };
+    });
     this.writeQueue = nextWrite.catch(() => {});
     return nextWrite;
   }
@@ -381,7 +471,7 @@ class FileUpdateStore {
       if (idx === -1) return null;
       if (blockIfMentorCommented && hasMentorComment(all[idx])) return null;
       all[idx] = { ...all[idx], ...changes, updatedAt: new Date().toISOString() };
-      await fs.writeFile(this.filePath, JSON.stringify(all, null, 2) + '\n', 'utf8');
+      await this.writeAll(all);
       return normalizeUpdateRecord(all[idx]);
     });
     this.writeQueue = nextWrite.catch(() => {});
@@ -395,7 +485,7 @@ class FileUpdateStore {
         (item) => item.id !== id || (blockIfMentorCommented && hasMentorComment(item))
       );
       if (next.length === all.length) return false;
-      await fs.writeFile(this.filePath, JSON.stringify(next, null, 2) + '\n', 'utf8');
+      await this.writeAll(next);
       return true;
     });
     this.writeQueue = nextWrite.catch(() => {});
@@ -424,7 +514,7 @@ class FileUpdateStore {
         updatedAt: new Date().toISOString(),
       };
 
-      await fs.writeFile(this.filePath, JSON.stringify(all, null, 2) + '\n', 'utf8');
+      await this.writeAll(all);
       return normalizeUpdateRecord(all[idx]);
     });
 
@@ -468,6 +558,11 @@ async function createStores({
       userStore = new FileUserStore(usersFilePath);
       inviteStore = new FileInviteStore(invitesFilePath);
     }
+  }
+
+  // The one-per-day guarantee depends on the unique index, so wait for it before serving requests.
+  if (updateStore.mode === 'mongodb') {
+    await Update.init();
   }
 
   if (provisionAdmin) {
