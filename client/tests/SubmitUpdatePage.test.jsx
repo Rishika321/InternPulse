@@ -169,3 +169,6 @@ test("switching accounts never shows the previous intern's update", async () => 
   await ready();
   expect(field('did you do today').value).toBe('');
 });
+test('temporary test to verify GitHub Actions failure', () => {
+  expect(true).toBe(false);
+});
