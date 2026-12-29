@@ -116,24 +116,24 @@ test('a failed submission displays an error and does not show success', async ()
   expect(writes()).toHaveLength(1);
 });
 
-test('a failed submission displays an error and does not show success', async () => {
+test('blocked status requires a non-empty blocker description', async () => {
   replies.push(reply({ update: null }));
   render(page());
 
   await ready();
   fill();
 
-  replies.push(reply({ error: 'Server error. Please try again.' }, 500));
+  fireEvent.click(screen.getByRole('radio', { name: /Blocked/ }));
+  type('blockers', '   ');
 
   fireEvent.click(button('Submit Update'));
 
-  const alert = await screen.findByRole('alert');
-  expect(alert.textContent).toContain('Server error. Please try again.');
+  expect(await screen.findByText(
+    'Please describe what is blocking you when status is Blocked.'
+  )).toBeTruthy();
 
-  expect(screen.queryByText(/Update saved for/)).toBeNull();
-  expect(writes()).toHaveLength(1);
+  expect(writes()).toHaveLength(0);
 });
-
 
 test('when the day has changed, the typed text can be submitted as a new update', async () => {
   replies.push(reply({ update: record() }));
@@ -168,7 +168,4 @@ test("switching accounts never shows the previous intern's update", async () => 
   view.rerender(page());
   await ready();
   expect(field('did you do today').value).toBe('');
-});
-test('temporary test to verify GitHub Actions failure', () => {
-  expect(true).toBe(false);
 });
