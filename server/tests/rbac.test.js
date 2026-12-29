@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const { FileUpdateStore } = require('../src/storage/updateStore');
 const { FileUserStore, provisionAdminFromEnv } = require('../src/storage/userStore');
 const { FileInviteStore } = require('../src/storage/inviteStore');
@@ -586,5 +587,32 @@ test('Admin is provisioned only from environment variables, stored hashed, and n
     assert.ok(!logs.join('\n').includes(env.ADMIN_PASSWORD));
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+test('Requests with an invalid JWT signature are rejected', async () => {
+  const ctx = await startServer();
+
+  try {
+    // Create a JWT using a secret different from the application's secret.
+    const invalidToken = jwt.sign(
+      {
+        sub: ctx.aarav.user.id,
+        name: ctx.aarav.user.name,
+        email: ctx.aarav.user.email,
+        role: ctx.aarav.user.role,
+      },
+      'incorrect-secret'
+    );
+
+    const response = await ctx.request(
+      invalidToken,
+      'GET',
+      '/api/updates'
+    );
+
+    assert.equal(response.status, 401);
+    assert.equal(response.body.error, 'Invalid or expired session token.');
+  } finally {
+    await ctx.cleanup();
   }
 });
