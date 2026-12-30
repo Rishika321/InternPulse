@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node -r dotenv/config --test tests/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

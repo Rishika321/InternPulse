@@ -11,7 +11,7 @@ const toDayKey = createDayKey('Asia/Kolkata');
 const NOW = Date.parse('2026-12-22T06:30:00.000Z');
 const fields = (userId) => ({ userId, internName: userId, didToday: 'work', planTomorrow: 'more' });
 
-test('MongoDB: one update per intern per day', { skip: !uri && 'MONGODB_TEST_URI not set' }, async (t) => {
+  test('MongoDB: one update per intern per day', { skip: !uri && 'MONGODB_TEST_URI not set', timeout: 30000 }, async (t) => {
   const url = new URL(uri);
   url.pathname = `/internpulse_test_${process.pid}_${Date.now()}`;
   // Historical duplicates exist before the new index is built.
@@ -52,7 +52,13 @@ test('MongoDB: one update per intern per day', { skip: !uri && 'MONGODB_TEST_URI
       assert.equal((await post('c')).created, false);
     });
   } finally {
-    await mongoose.connection.dropDatabase();
+    await Promise.all(
+      Object.values(mongoose.connection.collections).map((collection) =>
+        collection.drop().catch((err) => {
+          if (err.codeName !== 'NamespaceNotFound') throw err;
+        })
+      )
+    );
     await mongoose.disconnect();
   }
 });
