@@ -392,7 +392,7 @@ class FileUpdateStore {
     const nextWrite = this.writeQueue.then(async () => {
       const all = await this.readAllRaw();
       const existing = pickForDay(all, fields.userId, now, toDayKey);
-      if (existing) return { created: true, update: normalizeUpdateRecord(existing) };
+      if (existing) return { created: false, update: normalizeUpdateRecord(existing) };
       const record = { ...this.buildRecord(fields, now), dayKey: toDayKey(now) };
       all.push(record);
       await this.writeAll(all);
@@ -587,3 +587,4 @@ module.exports = {
   getDateKey,
   VALID_STATUSES,
 };
+
